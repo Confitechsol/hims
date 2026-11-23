@@ -610,9 +610,19 @@
                                 <li><a href="{{ route('opd.reports') }}"
                                         class="{{ request()->routeIs('opd.reports') ? 'active' : '' }}">OPD
                                         Report</a></li>
-                                <li><a href="{{ route('ipd.reports') }}"
-                                        class="{{ request()->routeIs('death') ? 'active' : '' }}">IPD
-                                        Report</a></li>
+                                <li class="submenu">
+                                    <a href="javascript:void(0);"
+                                        class="{{ request()->routeIs('ipd.reports') || request()->routeIs('ipd.ipd_reports') || request()->routeIs('ipd.ipd_balance_reports') || request()->routeIs('ipd.ipd-discharge-reports') || request()->routeIs('reports.bed-wise*') ? 'subdrop' : '' }}">
+                                        <span>IPD Report</span>
+                                        <span class="menu-arrow"></span>
+                                    </a>
+                                    <ul>
+                                        <li><a href="{{ route('ipd.reports') }}"
+                                                class="{{ request()->routeIs('ipd.reports') ? 'active' : '' }}">IPD Reports Home</a></li>
+                                        <li><a href="{{ route('reports.bed-wise') }}"
+                                                class="{{ request()->routeIs('reports.bed-wise*') ? 'active' : '' }}">Bed Wise Report</a></li>
+                                    </ul>
+                                </li>
                                 <li><a href="{{ route('patient-reports-index') }}"
                                         class="{{ request()->routeIs('patient-reports-index') ? 'active' : '' }}">Patient
                                         Report</a></li>

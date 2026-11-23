@@ -368,12 +368,27 @@
                 return String(n).padStart(2, '0');
             }
 
+            // API / bounds value: YYYY-MM-DDTHH:mm
             function formatDateTimeLocal(date) {
                 return date.getFullYear()
                     + '-' + padEstimateTime(date.getMonth() + 1)
                     + '-' + padEstimateTime(date.getDate())
                     + 'T' + padEstimateTime(date.getHours())
                     + ':' + padEstimateTime(date.getMinutes());
+            }
+
+            // Visible typed value: DD-MM-YYYY HH:mm
+            function formatEstimateDisplay(date) {
+                return padEstimateTime(date.getDate())
+                    + '-' + padEstimateTime(date.getMonth() + 1)
+                    + '-' + date.getFullYear()
+                    + ' ' + padEstimateTime(date.getHours())
+                    + ':' + padEstimateTime(date.getMinutes());
+            }
+
+            function localValueToDisplay(localValue) {
+                var d = parseEstimateToDate(localValue);
+                return d ? formatEstimateDisplay(d) : '';
             }
 
             function parseAdmissionDate(raw) {
@@ -386,6 +401,63 @@
                     parsed = new Date(String(raw).replace(/-/g, '/'));
                 }
                 return isNaN(parsed.getTime()) ? null : parsed;
+            }
+
+            /**
+             * Parse typed estimate time. Supports:
+             * DD-MM-YYYY HH:mm, DD/MM/YYYY HH:mm, YYYY-MM-DDTHH:mm, YYYY-MM-DD HH:mm
+             */
+            function parseEstimateToDate(raw) {
+                if (!raw) {
+                    return null;
+                }
+                var text = String(raw).trim().replace(/\s+/g, ' ');
+                if (!text) {
+                    return null;
+                }
+
+                var dmy = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[ T](\d{1,2}):(\d{2}))?$/);
+                if (dmy) {
+                    var day = parseInt(dmy[1], 10);
+                    var month = parseInt(dmy[2], 10) - 1;
+                    var year = parseInt(dmy[3], 10);
+                    var hour = dmy[4] !== undefined ? parseInt(dmy[4], 10) : 0;
+                    var minute = dmy[5] !== undefined ? parseInt(dmy[5], 10) : 0;
+                    var parsedDmy = new Date(year, month, day, hour, minute, 0, 0);
+                    if (
+                        parsedDmy.getFullYear() === year
+                        && parsedDmy.getMonth() === month
+                        && parsedDmy.getDate() === day
+                        && parsedDmy.getHours() === hour
+                        && parsedDmy.getMinutes() === minute
+                    ) {
+                        return parsedDmy;
+                    }
+                    return null;
+                }
+
+                var ymd = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?$/);
+                if (ymd) {
+                    var y = parseInt(ymd[1], 10);
+                    var m = parseInt(ymd[2], 10) - 1;
+                    var d = parseInt(ymd[3], 10);
+                    var h = ymd[4] !== undefined ? parseInt(ymd[4], 10) : 0;
+                    var min = ymd[5] !== undefined ? parseInt(ymd[5], 10) : 0;
+                    var parsedYmd = new Date(y, m, d, h, min, 0, 0);
+                    if (
+                        parsedYmd.getFullYear() === y
+                        && parsedYmd.getMonth() === m
+                        && parsedYmd.getDate() === d
+                        && parsedYmd.getHours() === h
+                        && parsedYmd.getMinutes() === min
+                    ) {
+                        return parsedYmd;
+                    }
+                    return null;
+                }
+
+                var fallback = parseAdmissionDate(text);
+                return fallback;
             }
 
             function admissionDateTimeForInput(ipdId) {
@@ -417,10 +489,11 @@
 
             function clampEstimateTimeValue(value, ipdId) {
                 var bounds = estimateTimeBounds(ipdId);
-                if (!value || value.indexOf('T') < 0 || value.length < 16) {
+                var parsed = parseEstimateToDate(value);
+                if (!parsed) {
                     return bounds.now;
                 }
-                var clamped = value.slice(0, 16);
+                var clamped = formatDateTimeLocal(parsed);
                 if (clamped < bounds.min) {
                     return bounds.min;
                 }
@@ -428,6 +501,44 @@
                     return bounds.max;
                 }
                 return clamped;
+            }
+
+            /**
+             * Validate typed estimate time without rewriting the field.
+             * Returns { ok, local, error } — used only on Generate, not while typing.
+             */
+            function validateEstimateTimeValue(value, ipdId) {
+                var raw = String(value || '').trim();
+                if (!raw) {
+                    return { ok: false, local: null, error: 'Enter an estimate time (DD-MM-YYYY HH:mm).' };
+                }
+                var parsed = parseEstimateToDate(raw);
+                if (!parsed) {
+                    return {
+                        ok: false,
+                        local: null,
+                        error: 'Invalid date/time. Use DD-MM-YYYY HH:mm (example: 23-11-2026 15:52).'
+                    };
+                }
+                var local = formatDateTimeLocal(parsed);
+                var bounds = estimateTimeBounds(ipdId);
+                if (local < bounds.min) {
+                    return {
+                        ok: false,
+                        local: local,
+                        error: 'Estimate time cannot be before admission time ('
+                            + localValueToDisplay(bounds.min) + ').'
+                    };
+                }
+                if (local > bounds.max) {
+                    return {
+                        ok: false,
+                        local: local,
+                        error: 'Estimate time cannot be after 11:59 PM of the current date ('
+                            + localValueToDisplay(bounds.max) + ').'
+                    };
+                }
+                return { ok: true, local: local, error: null };
             }
 
             function openEstimatePdf(ipdId, viewMode, tempAdmission) {
@@ -448,15 +559,33 @@
             function promptTemporaryAdmission(ipdId, viewMode) {
                 var bounds = estimateTimeBounds(ipdId);
                 // Default to current time; max allows later today up to 23:59 for bed projection.
-                var prefill = escapeEstimateAttr(bounds.now);
+                var prefillLocal = bounds.now;
+                var prefillDisplay = escapeEstimateAttr(localValueToDisplay(prefillLocal));
+                var prefillPicker = escapeEstimateAttr(prefillLocal);
                 Swal.fire({
                     icon: 'info',
                     title: 'Estimate time',
-                    html: '<input id="temp_admission_at" type="datetime-local" step="60" class="swal2-input" style="width:100%;margin:0;"'
-                        + ' value="' + prefill + '"'
-                        + ' min="' + escapeEstimateAttr(bounds.min) + '"'
-                        + ' max="' + escapeEstimateAttr(bounds.max) + '"'
-                        + ' title="Use keyboard arrows/typing or the calendar picker. Range: admission → 11:59 PM today.">',
+                    html: '<div style="text-align:left;width:100%;">'
+                        + '<label for="temp_admission_at_text" style="font-size:12px;color:#555;display:block;margin-bottom:4px;">'
+                        + 'Type date &amp; time (DD-MM-YYYY HH:mm) or use calendar'
+                        + '</label>'
+                        + '<div style="display:flex;gap:8px;align-items:center;width:100%;">'
+                        + '<input id="temp_admission_at_text" type="text" inputmode="numeric" autocomplete="off" '
+                        + 'class="swal2-input" style="width:100%;margin:0;flex:1;" '
+                        + 'placeholder="DD-MM-YYYY HH:mm" value="' + prefillDisplay + '" '
+                        + 'title="Type with keyboard, e.g. 23-11-2026 15:52. Range: admission → 11:59 PM today.">'
+                        + '<input id="temp_admission_at_picker" type="datetime-local" step="60" '
+                        + 'value="' + prefillPicker + '" '
+                        + 'min="' + escapeEstimateAttr(bounds.min) + '" '
+                        + 'max="' + escapeEstimateAttr(bounds.max) + '" '
+                        + 'title="Open calendar / time picker" '
+                        + 'style="width:42px;min-width:42px;max-width:42px;padding:0;margin:0;border:1px solid #d9d9d9;'
+                        + 'border-radius:4px;height:42px;cursor:pointer;flex:0 0 42px;">'
+                        + '</div>'
+                        + '<div id="temp_admission_at_hint" style="font-size:11px;color:#777;margin-top:6px;">'
+                        + 'Type freely — validation runs only when you click Generate. Allowed: admission → 11:59 PM today.'
+                        + '</div>'
+                        + '</div>',
                     showCancelButton: true,
                     confirmButtonText: 'Generate with this time',
                     cancelButtonText: 'Cancel',
@@ -479,58 +608,97 @@
                             actions.style.gap = '0.5rem';
                             actions.style.width = '100%';
                         }
-                        var el = document.getElementById('temp_admission_at');
-                        if (!el) {
+                        var textEl = document.getElementById('temp_admission_at_text');
+                        var pickerEl = document.getElementById('temp_admission_at_picker');
+                        var hintEl = document.getElementById('temp_admission_at_hint');
+                        if (!textEl || !pickerEl) {
                             return;
                         }
-                        // Refresh min/max only while typing so keyboard edits are not fighting clamp.
-                        var refreshBoundsAttrs = function () {
+
+                        var defaultHint = 'Type freely — validation runs only when you click Generate. Allowed: admission → 11:59 PM today.';
+
+                        var setHint = function (message, isError) {
+                            if (!hintEl) {
+                                return;
+                            }
+                            hintEl.textContent = message || defaultHint;
+                            hintEl.style.color = isError ? '#b42318' : '#777';
+                        };
+
+                        // Mouse/calendar only: write into text field. No silent rewrite while typing.
+                        pickerEl.addEventListener('change', function () {
                             var nextBounds = estimateTimeBounds(ipdId);
-                            el.min = nextBounds.min;
-                            el.max = nextBounds.max;
-                        };
-                        // Clamp after picker/mouse change, blur, or Enter — works with keyboard + mouse.
-                        var enforceValue = function () {
-                            refreshBoundsAttrs();
-                            el.value = clampEstimateTimeValue(el.value, ipdId);
-                        };
-                        el.addEventListener('input', refreshBoundsAttrs);
-                        el.addEventListener('change', enforceValue);
-                        el.addEventListener('blur', enforceValue);
-                        el.addEventListener('keydown', function (e) {
+                            pickerEl.min = nextBounds.min;
+                            pickerEl.max = nextBounds.max;
+                            var local = clampEstimateTimeValue(pickerEl.value, ipdId);
+                            pickerEl.value = local;
+                            textEl.value = localValueToDisplay(local);
+                            setHint(defaultHint, false);
+                            Swal.resetValidationMessage();
+                        });
+
+                        // While typing: never rewrite / clamp the field. Soft hint only if fully typed & out of range.
+                        textEl.addEventListener('input', function () {
+                            Swal.resetValidationMessage();
+                            var raw = String(textEl.value || '').trim();
+                            if (!raw) {
+                                setHint(defaultHint, false);
+                                return;
+                            }
+                            // Incomplete typing (e.g. "23-11-202") — do not interrupt.
+                            if (!parseEstimateToDate(raw)) {
+                                setHint('Keep typing… format DD-MM-YYYY HH:mm', false);
+                                return;
+                            }
+                            var check = validateEstimateTimeValue(raw, ipdId);
+                            if (!check.ok) {
+                                setHint(check.error, true);
+                                return;
+                            }
+                            // Valid complete value: refresh picker quietly, leave typed text as-is.
+                            pickerEl.value = check.local;
+                            setHint(defaultHint, false);
+                        });
+
+                        // Do not clamp/normalize on blur — that interrupts manual entry.
+                        textEl.addEventListener('keydown', function (e) {
+                            // Let Enter submit SweetAlert; validation happens in preConfirm only.
                             if (e.key === 'Enter') {
-                                enforceValue();
+                                return;
                             }
                         });
-                        // Focus so keyboard arrows / segment edits work immediately.
+
+                        pickerEl.addEventListener('click', function () {
+                            try {
+                                if (typeof pickerEl.showPicker === 'function') {
+                                    pickerEl.showPicker();
+                                }
+                            } catch (err) {}
+                        });
+
                         try {
-                            el.focus();
-                            if (typeof el.showPicker === 'function') {
-                                // Do not auto-open picker; mouse click on calendar icon still works.
-                            }
+                            textEl.focus();
+                            textEl.select();
                         } catch (err) {}
                     },
                     preConfirm: function () {
-                        var el = document.getElementById('temp_admission_at');
-                        var value = el ? String(el.value || '').trim() : '';
-                        if (!value) {
-                            Swal.showValidationMessage('Enter an estimate time.');
+                        var textEl = document.getElementById('temp_admission_at_text');
+                        var pickerEl = document.getElementById('temp_admission_at_picker');
+                        var raw = textEl ? String(textEl.value || '').trim() : '';
+                        var check = validateEstimateTimeValue(raw, ipdId);
+                        if (!check.ok) {
+                            // Keep typed value — do not overwrite/clamp; user can fix it.
+                            Swal.showValidationMessage(check.error);
                             return false;
                         }
-                        var clamped = clampEstimateTimeValue(value, ipdId);
-                        if (el) {
-                            el.value = clamped;
+                        if (pickerEl) {
+                            pickerEl.value = check.local;
                         }
-                        var nextBounds = estimateTimeBounds(ipdId);
-                        if (clamped < nextBounds.min) {
-                            Swal.showValidationMessage('Estimate time cannot be before admission time.');
-                            return false;
+                        // Normalize display only after successful validation (on Generate).
+                        if (textEl) {
+                            textEl.value = localValueToDisplay(check.local);
                         }
-                        if (clamped > nextBounds.max) {
-                            Swal.showValidationMessage('Estimate time cannot be after 11:59 PM of the current date.');
-                            return false;
-                        }
-                        return clamped;
+                        return check.local;
                     }
                 }).then(function (result) {
                     if (result.isConfirmed) {

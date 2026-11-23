@@ -16,6 +16,7 @@ use App\Http\Controllers\BloodDonorController;
 use App\Http\Controllers\CashRegisterController;
 use App\Http\Controllers\DailyCollectionReportController;
 use App\Http\Controllers\AuditReportController;
+use App\Http\Controllers\BedWiseReportController;
 use App\Http\Controllers\DailyCashBookController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DatabaseController;
@@ -1216,6 +1217,9 @@ Route::prefix('reports')->group(function () {
     Route::get('/ipd-reports', [IpdController::class, 'ipdReport'])->name('ipd.ipd_reports');
     Route::get('/ipd-balance-reports', [ipdController::class, 'ipdBalanceReport'])->name('ipd.ipd_balance_reports');
     Route::get('/ipd-discharge-reports', [ipdController::class, 'ipdDischargeReport'])->name('ipd.ipd-discharge-reports');
+    Route::get('/bed-wise-report', [BedWiseReportController::class, 'index'])->name('reports.bed-wise');
+    Route::get('/bed-wise-report/excel', [BedWiseReportController::class, 'exportExcel'])->name('reports.bed-wise.excel');
+    Route::get('/bed-wise-report/pdf', [BedWiseReportController::class, 'exportPdf'])->name('reports.bed-wise.pdf');
 
 
 });

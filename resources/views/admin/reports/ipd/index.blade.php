@@ -51,7 +51,14 @@
                                 </div>
                             </a>
                         </div>
-                     
+                        <div class="col-md-4">
+                            <a href="{{ route('reports.bed-wise') }}">
+                                <div class="module_billing">
+                                    <i class="fa-solid fa-bed"></i>
+                                    <p>Bed Wise Report</p>
+                                </div>
+                            </a>
+                        </div>
 
                     </div>
                 </div>
