@@ -34,6 +34,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Barryvdh\DomPDF\Facade\Pdf;
 use App\Models\Pathology;
 use App\Models\Radio;
 use App\Models\DoseInterval;
@@ -478,6 +479,33 @@ class OpdController extends Controller
         // dd($symptoms);
 
         return response()->json($symptoms, 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function downloadPdf(Request $request, $id)
+    {
+        $opd = OpdDetail::with(['patient', 'doctor'])->findOrFail($id);
+        $symptomTypeIds = array_filter(array_map('trim', explode(',', (string) $opd->symptoms_type)));
+        $symptomIds = array_filter(array_map('trim', explode(',', (string) $opd->symptoms_title)));
+        $symptomTypes = $symptomTypeIds
+            ? SymptomsClassification::whereIn('id', $symptomTypeIds)->get()
+            : collect();
+        $symptoms = $symptomIds
+            ? Symptom::whereIn('id', $symptomIds)->get()
+            : collect();
+
+        $pdf = Pdf::loadView('admin.opd.pdf', [
+            'opd' => $opd,
+            'symptomTypes' => $symptomTypes,
+            'symptoms' => $symptoms,
+            'includeHeader' => $request->boolean('include_header', true),
+            'includeFooter' => $request->boolean('include_footer', true),
+            'showDoctorDetails' => $request->boolean('show_doctor_details', true),
+        ])->setPaper('A4', 'portrait');
+
+        $opdNumber = $opd->opd_no ?: 'OPD-' . $opd->id;
+        $filename = 'OPD_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $opdNumber) . '.pdf';
+
+        return $pdf->stream($filename, ['Attachment' => false]);
     }
 
     public function showOpd(Request $request, $id)
