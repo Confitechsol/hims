@@ -128,8 +128,8 @@ class OpdController extends Controller
             'payment_date'         => 'nullable|date',
             'paid_amount'          => 'required|numeric|min:0',
             'live_consultation'    => 'nullable|string|max:100',
-            // 'symptoms_type'        => 'nullable|array',
-            // 'symptoms_type.*'      => 'nullable|string',
+            'symptoms_type'        => 'nullable|array',
+            'symptoms_type.*'      => 'nullable|integer|exists:symptoms_classification,id',
             // 'symptoms_title'       => 'nullable|array',
             // 'symptoms_title.*'     => 'nullable|string',
             // 'symptoms_description' => 'nullable|string',
@@ -154,7 +154,6 @@ class OpdController extends Controller
                 (array) $request->symptoms_title,
                 fn ($title) => $title !== null && $title !== ''
             );
-            $implodedSymptomType  = implode(", ", $symptomType);
             $implodedSymptomTitle = implode(", ", $symptomTitle);
 
             $lastOpd = OpdDetail::whereNotNull('opd_no')
@@ -256,7 +255,7 @@ class OpdController extends Controller
             $visitDetail->case_type         = $request->case_type;
             $visitDetail->appointment_date  = $request->appointment_date;
 
-            $visitDetail->symptoms_type = $implodedSymptomType;
+            $visitDetail->symptoms_type = $symptomType ? (int) reset($symptomType) : null;
             $visitDetail->symptoms      = $implodedSymptomTitle ?? "";
 
             $visitDetail->bp          = $request->bp;
@@ -289,8 +288,8 @@ class OpdController extends Controller
             return redirect()->route('opd')->with('success', 'OPD record created successfully . ');
         } catch (\Exception $e) {
             DB::rollBack();
-            dd($e);
-            return redirect()->back()->withInput()->with('error', 'Failed to save OPD record: ' . $e->getMessage());
+            Log::error('Failed to store OPD record.', ['exception' => $e]);
+            return redirect()->back()->withInput()->with('error', 'Failed to save OPD record. Please try again.');
         }
     }
 
@@ -816,6 +815,7 @@ class OpdController extends Controller
             'doctor_id'        => 'required|exists:doctor,id',
 
             'symptoms_type'    => 'nullable|array',
+            'symptoms_type.*'      => 'nullable|integer|exists:symptoms_classification,id',
             'symptoms_title'   => 'nullable|array',
 
             'bp'               => 'nullable|string',
@@ -837,9 +837,8 @@ class OpdController extends Controller
 
         try {
 
-            $symptomType          = array_filter($request->symptoms_type, fn ($type) => $type !== null && $type !== '');
-            $symptomTitle         = array_filter($request->symptoms_title, fn ($title) => $title !== null && $title !== '');
-            $implodedSymptomType  = implode(", ", $symptomType);
+            $symptomType          = array_filter((array) $request->input('symptoms_type', []), fn ($type) => $type !== null && $type !== '');
+            $symptomTitle         = array_filter((array) $request->input('symptoms_title', []), fn ($title) => $title !== null && $title !== '');
             $implodedSymptomTitle = implode(", ", $symptomTitle);
 
             DB::beginTransaction();
@@ -878,7 +877,7 @@ class OpdController extends Controller
             $visit->case_type        = $request->case_type;
             $visit->appointment_date = $request->appointment_date;
 
-            $visit->symptoms_type = $implodedSymptomType ?? "";
+            $visit->symptoms_type = $symptomType ? (int) reset($symptomType) : null;
             $visit->symptoms      = $implodedSymptomTitle ?? "";
             $visit->bp            = $request->bp;
             $visit->height        = $request->height;
