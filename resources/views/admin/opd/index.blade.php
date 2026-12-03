@@ -105,7 +105,7 @@
                                                     <th>Patient Name</th>
                                                     <th>Consultant</th>
                                                     <th>Reference</th>
-                                                    <th>Symptoms</th>
+                                                    <th>Mobile no</th>
                                                     <th>Admission Date</th>
                                                     <th>Action</th>
                                                 </tr>
@@ -113,23 +113,14 @@
                                             <tbody>
                                                 @foreach ($opd as $opdDetails)
                                                     <tr>
-                                                        <td>{{ $loop->iteration }}</td>
+                                                        <td>{{ $opd->firstItem() + $loop->index }}</td>
                                                         <td><a href="{{ route('opd.show', [$opdDetails->id]) }}"
                                                                 class="text-primary">{{ $opdDetails->opd_no }}</a>
                                                         </td>
                                                         <td>{{ $opdDetails->patient->patient_name }}</td>
                                                         <td>{{ $opdDetails->doctor->name ?? '-' }}</td>
                                                         <td>{{ $opdDetails->reference ?? '-' }}</td>
-                                                        <td>
-                                                            @if (isset($opdSymptoms[$opdDetails->opd_no]) && count($opdSymptoms[$opdDetails->opd_no]) > 0)
-                                                                @foreach ($opdSymptoms[$opdDetails->opd_no] as $symptom)
-                                                                    <span
-                                                                        class="badge bg-primary me-1">{{ $symptom->symptoms_title }}</span>
-                                                                @endforeach
-                                                            @else
-                                                                -
-                                                            @endif
-                                                        </td>
+                                                        <td>{{ $opdDetails->patient->mobileno ?? '-' }}</td>
                                                         <td>{{ \Carbon\Carbon::parse($opdDetails->created_at)->format('d-M-Y') }}
                                                         </td>
                                                         <td>
@@ -146,6 +137,28 @@
 
                                         </table>
                                     </div>
+                                    @if ($opd->hasPages())
+                                        <div class="mt-3" id="pagination-wrapper">
+                                            @if ($opd->onFirstPage())
+                                                <button class="btn btn-outline-secondary btn-sm me-1" disabled>« Prev</button>
+                                            @else
+                                                <a href="{{ $opd->previousPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm me-1">« Prev</a>
+                                            @endif
+                                            @for ($i = 1; $i <= $opd->lastPage(); $i++)
+                                                <a href="{{ $opd->url($i) }}"
+                                                    class="btn btn-sm {{ $i == $opd->currentPage() ? 'btn-primary' : 'btn-outline-secondary' }}">
+                                                    {{ $i }}
+                                                </a>
+                                            @endfor
+                                            @if ($opd->hasMorePages())
+                                                <a href="{{ $opd->nextPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm ms-1">Next »</a>
+                                            @else
+                                                <button class="btn btn-outline-secondary btn-sm ms-1" disabled>Next »</button>
+                                            @endif
+                                        </div>
+                                    @endif
                                 @else
                                     <div class="table-responsive">
                                         <table class="table mb-0">
@@ -166,7 +179,7 @@
                                             <tbody>
                                                 @foreach ($opd as $opdDetails)
                                                     <tr>
-                                                        <td>{{ $loop->iteration }}</td>
+                                                        <td>{{ $opd->firstItem() + $loop->index }}</td>
                                                         <td><a href="#"
                                                                 class="text-primary">{{ $opdDetails->patient_name }}</a>
                                                         </td>
@@ -199,6 +212,28 @@
 
                                         </table>
                                     </div>
+                                    @if ($opd->hasPages())
+                                        <div class="mt-3" id="pagination-wrapper">
+                                            @if ($opd->onFirstPage())
+                                                <button class="btn btn-outline-secondary btn-sm me-1" disabled>« Prev</button>
+                                            @else
+                                                <a href="{{ $opd->previousPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm me-1">« Prev</a>
+                                            @endif
+                                            @for ($i = 1; $i <= $opd->lastPage(); $i++)
+                                                <a href="{{ $opd->url($i) }}"
+                                                    class="btn btn-sm {{ $i == $opd->currentPage() ? 'btn-primary' : 'btn-outline-secondary' }}">
+                                                    {{ $i }}
+                                                </a>
+                                            @endfor
+                                            @if ($opd->hasMorePages())
+                                                <a href="{{ $opd->nextPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm ms-1">Next »</a>
+                                            @else
+                                                <button class="btn btn-outline-secondary btn-sm ms-1" disabled>Next »</button>
+                                            @endif
+                                        </div>
+                                    @endif
                                 @endif
                             </div>
 

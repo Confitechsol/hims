@@ -811,7 +811,7 @@
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-2 align-items-center d-flex">
+                            {{-- <div class="col-md-2 align-items-center d-flex">
                                 <div class="form-check">
                                     <input class="form-check-input @error('apply_tpa') is-invalid @enderror"
                                         type="checkbox" id="applyTPA" name="apply_tpa" value="1">
@@ -820,7 +820,7 @@
                                         <div class="invalid-feedback d-block">{{ $message }}</div>
                                     @enderror
                                 </div>
-                            </div>
+                            </div> --}}
                             <div class="col-md-4">
                                 <label class="form-label">Emergency</label>
                                 <select class="form-select  @error('casualty') is-invalid @enderror" name="casualty">
@@ -896,7 +896,7 @@
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
                             </div>
-                            <div class="col-md-6">
+                            {{-- <div class="col-md-6">
                                 <label class="form-label">Applied Charge (INR) <span class="required">*</span></label>
                                 <input type="number"
                                     class="form-control @error('applied_charge') is-invalid @enderror"
@@ -904,8 +904,8 @@
                                 @error('applied_charge')
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
-                            </div>
-                            <div class="col-md-4">
+                            </div> --}}
+                            {{-- <div class="col-md-4">
                                 <label class="form-label">Discount</label>
                                 <div class="input-group">
                                     <input type="number"
@@ -916,8 +916,8 @@
                                         @enderror
                                     <span class="input-group-text">%</span>
                                 </div>
-                            </div>
-                            <div class="col-md-4">
+                            </div> --}}
+                            {{-- <div class="col-md-4">
                                 <label class="form-label">Tax</label>
                                 <div class="input-group">
                                     <input type="number" class="form-control @error('tax') is-invalid @enderror"
@@ -927,7 +927,7 @@
                                     @enderror
                                     <span class="input-group-text">%</span>
                                 </div>
-                            </div>
+                            </div> --}}
                             <div class="col-md-4">
                                 <label class="form-label">Amount (INR) <span class="required">*</span></label>
                                 <input type="number" class="form-control @error('amount') is-invalid @enderror"
@@ -981,7 +981,7 @@
                         </div>
                     </div>
 
-                    <!-- Symptoms Section -->
+                    {{-- <!-- Symptoms Section -->
                     <div class="section-card symptoms-section">
                         <div class="section-header">
                             <div class="section-icon">
@@ -1100,7 +1100,7 @@
                                 @enderror
                             </div>
                         </div>
-                    </div>
+                    </div> --}}
                 </div>
 
                 <!-- Modal Footer -->
@@ -1313,7 +1313,9 @@
             doctorSelect.innerHTML = '<option value="">Loading...</option>';
             // chargeCategorySelect.innerHTML = '<option value="">Loading...</option>';
             // chargeSelect.innerHTML = '<option value="">Loading...</option>';
-            symptomTypesSelect.innerHTML = '<option value="">Loading...</option>';
+            if (symptomTypesSelect) {
+                symptomTypesSelect.innerHTML = '<option value="">Loading...</option>';
+            }
 
             //doctor
             fetch("{{ route('getDoctors') }}")
@@ -1413,25 +1415,27 @@
             // });
 
 
-            fetch("{{ route('getSymptomsTypes') }}")
-                .then(response => response.json())
-                .then(data => {
-                    window.symptomTypesData = data;
-                    symptomTypesSelect.innerHTML = '<option value="">Select</option>';
-                    data.forEach(type => {
-                        const option = document.createElement('option');
-                        option.value = type.id;
-                        option.textContent = type.symptoms_type;
-                        if ("{{ old('symptoms_type[]') }}" == type.id) {
-                            option.selected = true;
-                        }
-                        symptomTypesSelect.appendChild(option);
+            if (symptomTypesSelect) {
+                fetch("{{ route('getSymptomsTypes') }}")
+                    .then(response => response.json())
+                    .then(data => {
+                        window.symptomTypesData = data;
+                        symptomTypesSelect.innerHTML = '<option value="">Select</option>';
+                        data.forEach(type => {
+                            const option = document.createElement('option');
+                            option.value = type.id;
+                            option.textContent = type.symptoms_type;
+                            if ("{{ old('symptoms_type[]') }}" == type.id) {
+                                option.selected = true;
+                            }
+                            symptomTypesSelect.appendChild(option);
+                        });
+                    })
+                    .catch(error => {
+                        console.error('Error fetching Symptoms Types:', error);
+                        symptomTypesSelect.innerHTML = '<option value="">Error loading options</option>';
                     });
-                })
-                .catch(error => {
-                    console.error('Error fetching Symptoms Types:', error);
-                    symptomTypesSelect.innerHTML = '<option value="">Error loading options</option>';
-                });
+            }
 
         });
 
