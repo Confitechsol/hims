@@ -85,7 +85,7 @@
 
 @if ($includeFooter)
     <div class="footer">
-        <img src="{{ public_path('assets/images/footer.webp') }}" alt="">
+        <img src="{{ public_path('assets/images/footer_opd.png') }}" alt="">
     </div>
 @endif
 
@@ -101,12 +101,24 @@
             <td>{{ optional($opd->patient)->patient_name ?? '-' }}</td>
         </tr>
         <tr>
+            <th>Age</th>
+            <td>
+                {{ optional($opd->patient)->age !== null ? optional($opd->patient)->age . ' Year' : '-' }}
+            </td>
+            <th>Gender</th>
+            <td>{{ optional($opd->patient)->gender ?? '-' }}</td>
+        </tr>
+        <tr>
             <th>Mobile No.</th>
             <td>{{ optional($opd->patient)->mobileno ?? '-' }}</td>
             <th>Appointment Date</th>
             <td>
-                {{ $opd->appointment_date ? \Carbon\Carbon::parse($opd->appointment_date)->format('d-M-Y') : '-' }}
+                {{ $opd->appointment_date ? \Carbon\Carbon::parse($opd->appointment_date)->format('d-M-Y H:i') : '-' }}
             </td>
+        </tr>
+        <tr>
+            <th>Address</th>
+            <td colspan="3">{{ optional($opd->patient)->address ?? '-' }}</td>
         </tr>
         <tr>
             <th>Case Type</th>
