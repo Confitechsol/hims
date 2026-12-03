@@ -85,7 +85,7 @@
 
 @if ($includeFooter)
     <div class="footer">
-        <img src="{{ public_path('assets/images/footer_opd.png') }}" alt="">
+        <img src="{{ public_path('assets/images/samaritan_letterhead_footer.webp') }}" alt="">
     </div>
 @endif
 
