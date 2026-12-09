@@ -576,9 +576,12 @@
                                             <option value="">Select Doctor</option>
                                             @php
                                                 $doctors = \App\Models\Doctor::all();
+                                                $selectedPrescriberId = old('prescribe_by', $opd->doctor->id ?? null);
                                             @endphp
                                             @foreach ($doctors as $doctor)
-                                                <option value="{{ $doctor->id }}">{{ $doctor->name }}
+                                                <option value="{{ $doctor->id }}"
+                                                    {{ (string) $selectedPrescriberId === (string) $doctor->id ? 'selected' : '' }}>
+                                                    {{ $doctor->name }}
                                                     ({{ $doctor->doctor_id ?? 'N/A' }})
                                                 </option>
                                             @endforeach
