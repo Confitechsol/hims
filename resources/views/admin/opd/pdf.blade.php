@@ -9,7 +9,7 @@
         padding: 0;
         color: #202b38;
         font-family: DejaVu Sans, sans-serif;
-        font-size: 11px;
+        font-size: 12px;
         @if ($includeHeader || $includeFooter)
         background-image: url("{{ public_path('assets/images/body.webp') }}");
         background-repeat: no-repeat;
