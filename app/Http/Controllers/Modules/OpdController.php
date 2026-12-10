@@ -482,7 +482,7 @@ class OpdController extends Controller
 
     public function downloadPdf(Request $request, $id)
     {
-        $opd = OpdDetail::with(['patient', 'doctor'])->findOrFail($id);
+        $opd = OpdDetail::with(['patient', 'doctor.department', 'doctor.staffDesignation'])->findOrFail($id);
         $symptomTypeIds = array_filter(array_map('trim', explode(',', (string) $opd->symptoms_type)));
         $symptomIds = array_filter(array_map('trim', explode(',', (string) $opd->symptoms_title)));
         $symptomTypes = $symptomTypeIds

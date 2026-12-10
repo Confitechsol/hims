@@ -39,6 +39,8 @@
         height: 45px;
     }
 
+   
+
     .footer img {
         width: 100%;
         height: 45px;
@@ -129,12 +131,26 @@
            <td>{{ optional($opd->patient)->department_name ?? '-' }}</td>
         </tr>
         @if ($showDoctorDetails)
+            @php
+                $doctor = $opd->doctor;
+                $designation = optional(optional($doctor)->staffDesignation)->designation
+                    ?: optional(optional($doctor)->getRelationValue('designation'))->designation
+                    ?: optional($doctor)->getAttribute('designation');
+                $doctorDepartment = optional(optional($doctor)->department)->department_name;
+                $doctorDetails = array_filter([
+                    optional($doctor)->name,
+                    $designation ? '(' . $designation . ')' : null,
+                    $doctorDepartment ? '(Department: ' . $doctorDepartment . ')' : null,
+                    optional($doctor)->registration_no
+                        ? '(Doctor Registration No.: ' . $doctor->registration_no . ')'
+                        : null,
+                ]);
+            @endphp
             <tr>
                 <th>Consultant Doctor</th>
-                <td>{{ optional($opd->doctor)->name ?? '-' }}</td>
-                <th>Registration No.</th>
-                <td>{{ optional($opd->doctor)->registration_no ?? '-' }}</td>
+                <td colspan="3">{{ $doctorDetails ? implode(' ', $doctorDetails) : '-' }}</td>
             </tr>
         @endif
     </tbody>
 </table>
+<div class="footer-note">Note: Registration is valid for one month.</div>
