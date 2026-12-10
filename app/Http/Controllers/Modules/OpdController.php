@@ -56,7 +56,7 @@ class OpdController extends Controller
             $perPage = 10;
         }
         $doctors     = Doctor::all();
-        $references = ['Direct', 'Doctor', 'Marketer', 'Other'];
+        $references = ['Direct', 'Doctor', 'Marketer','Parcto Opd','Medibuddy','Easy Health', 'Other'];
         $opdSymptoms = [];
         if ($isOpdTab) {
             $opdDetails = OpdDetail::with('patient.bloodGroup', 'doctor', 'chargeCategory', 'charge')
