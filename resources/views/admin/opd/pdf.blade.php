@@ -10,10 +10,12 @@
         color: #202b38;
         font-family: DejaVu Sans, sans-serif;
         font-size: 11px;
+        @if ($includeHeader || $includeFooter)
         background-image: url("{{ public_path('assets/images/body.webp') }}");
         background-repeat: no-repeat;
         background-position: center;
         background-size: 100% 100%;
+        @endif
     }
 
     .header {
