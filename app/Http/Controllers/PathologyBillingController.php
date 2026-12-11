@@ -218,10 +218,63 @@ class PathologyBillingController extends Controller
      */
     public function show($id)
     {
-        $bill = PathologyBilling::with(['patient', 'doctor', 'reports.pathology', 'organisation'])
+        $bill = PathologyBilling::with([
+            'patient',
+            'doctor',
+            'reports.pathology',
+            'organisation',
+            'prescription',
+        ])
             ->findOrFail($id);
+
+        $caseReferenceLabel = 'Case Reference ID';
+        $caseReferenceNumber = (string) ($bill->case_reference_id ?? '-');
+        $opdVisit = OpdDetail::where('id', $bill->case_reference_id)
+            ->where('patient_id', $bill->patient_id)
+            ->first();
+
+        if ($opdVisit) {
+            $opdPrescriptions = OpdPrescription::where('opd_id', $opdVisit->id)
+                ->orderByDesc('date')
+                ->orderByDesc('id')
+                ->get();
+            $reportedTestIds = $bill->reports
+                ->pluck('pathology_id')
+                ->map(fn ($testId) => (int) $testId)
+                ->filter()
+                ->unique()
+                ->values();
+            $opdPrescription = $opdPrescriptions->first(function ($prescription) use ($reportedTestIds) {
+                $prescribedTestIds = collect(explode(',', (string) $prescription->pathology_id))
+                    ->map(fn ($testId) => (int) trim($testId))
+                    ->filter();
+
+                return $reportedTestIds->isEmpty()
+                    || $reportedTestIds->every(fn ($testId) => $prescribedTestIds->contains($testId));
+            }) ?? $opdPrescriptions->first();
+
+            if ($opdPrescription) {
+                $caseReferenceLabel = 'Prescription No.';
+                $caseReferenceNumber = $opdPrescription->prescription_number
+                    ?: 'OPDP' . str_pad($opdPrescription->id, 4, '0', STR_PAD_LEFT);
+            } else {
+                $caseReferenceLabel = 'OPD Case No.';
+                $caseReferenceNumber = $opdVisit->opd_no ?: (string) $opdVisit->id;
+            }
+        } elseif ($bill->prescription) {
+            $caseReferenceLabel = 'Prescription No.';
+            $caseReferenceNumber = $bill->prescription->prescription_number
+                ?: 'IPDP' . str_pad($bill->prescription->id, 4, '0', STR_PAD_LEFT);
+        }
+
+        $hospital = \App\Models\Hospital::first();
         
-        return view('admin.pathology.billing.show', compact('bill'));
+        return view('admin.pathology.billing.show', compact(
+            'bill',
+            'hospital',
+            'caseReferenceLabel',
+            'caseReferenceNumber'
+        ));
     }
 
     /**
