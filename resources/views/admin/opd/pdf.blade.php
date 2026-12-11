@@ -63,10 +63,12 @@
 
     th,
     td {
-        padding: 8px;
+        padding: 5px 6px;
         border: 1px solid #d5dee5;
         text-align: left;
         vertical-align: top;
+        font-size: 11px;
+        line-height: 1.35;
     }
 
     th {
