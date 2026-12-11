@@ -1,5 +1,13 @@
 @extends('layouts.adminLayout')
 @section('content')
+<style>
+    @media print {
+        .no-print {
+            display: none !important;
+        }
+    }
+</style>
+
 <div class="row justify-content-center">
     <div class="col-md-11">
         <div class="card shadow-sm border-0 mt-4">
@@ -9,7 +17,7 @@
                 </h5>
             </div>
             <div class="card-body">
-                <div class="row mb-3">
+                <div class="row mb-3 no-print">
                     <div class="col-md-6">
                         <a href="{{ route('pathology.billing.index') }}" class="btn btn-secondary">
                             <i class="ti ti-arrow-left me-1"></i>Back to List

@@ -10,6 +10,7 @@ use App\Models\Patient;
 use App\Models\Doctor;
 use App\Models\CaseReference;
 use App\Models\OpdDetail;
+use App\Models\OpdPrescription;
 use App\Models\Organisation;
 use App\Models\OrganisationsCharge;
 use App\Services\BillingTpaHelper;
@@ -560,11 +561,56 @@ class PathologyBillingController extends Controller
             
             $prescriptions = collect();
             
-            // Get OPD Visits (exclude already billed). Older installations may not
-            // have the OPD table yet, but IPD prescriptions must remain available.
+            // Return OPD prescription numbers for selection and test lookup.
             $opdVisits = collect();
             if (\Illuminate\Support\Facades\Schema::hasTable('opd_details')) {
+                $hasOpdPrescriptions = \Illuminate\Support\Facades\Schema::hasTable('opd_prescription');
+
+                if ($hasOpdPrescriptions) {
+                    $opdPrescriptionQuery = OpdPrescription::with(['opd.doctor', 'prescribedBy'])
+                        ->whereHas('opd', function ($query) use ($patientId) {
+                            $query->where('patient_id', $patientId);
+                        });
+
+                    $opdPrescriptions = $opdPrescriptionQuery
+                        ->orderByDesc('date')
+                        ->orderByDesc('id')
+                        ->get()
+                        ->map(function ($prescription) {
+                            $doctor = $prescription->prescribedBy ?: optional($prescription->opd)->doctor;
+
+                            return [
+                                'id' => $prescription->opd_id,
+                                'prescription_id' => $prescription->id,
+                                'case_id' => $prescription->prescription_number
+                                    ?: 'OPDP' . str_pad($prescription->id, 4, '0', STR_PAD_LEFT),
+                                'prescription_number' => $prescription->prescription_number,
+                                'date' => $prescription->date
+                                    ? $prescription->date->format('Y-m-d')
+                                    : (optional($prescription->opd)->appointment_date
+                                        ? date('Y-m-d', strtotime($prescription->opd->appointment_date))
+                                        : null),
+                                'symptoms' => $prescription->finding_description
+                                    ?: (optional($prescription->opd)->symptoms_description
+                                        ?? optional($prescription->opd)->symptoms_title
+                                        ?? ''),
+                                'doctor' => $doctor
+                                    ? trim($doctor->name . ' ' . ($doctor->surname ?? ''))
+                                    : null,
+                                'doctor_id' => $doctor ? $doctor->id : null,
+                                'type' => 'opd',
+                            ];
+                        });
+
+                    $prescriptions = $prescriptions->merge($opdPrescriptions);
+                    \Log::info('OPD prescriptions found: ' . $opdPrescriptions->count());
+                }
+
                 $opdQuery = OpdDetail::where('patient_id', $patientId);
+                if ($hasOpdPrescriptions) {
+                    $opdQuery->whereNotIn('id', OpdPrescription::select('opd_id')
+                        ->whereNotNull('opd_id'));
+                }
                 if (!empty($billedCaseRefIds)) {
                     $opdQuery->whereNotIn('id', $billedCaseRefIds);
                 }
@@ -578,14 +624,17 @@ class PathologyBillingController extends Controller
                             'case_id' => $opd->opd_no ?? 'OPD' . str_pad($opd->id, 4, '0', STR_PAD_LEFT),
                             'date' => $opd->appointment_date ? date('Y-m-d', strtotime($opd->appointment_date)) : null,
                             'symptoms' => $opd->symptoms_description ?? $opd->symptoms_title ?? '',
-                            'doctor' => $opd->doctor ? $opd->doctor->name : null,
+                            'doctor' => $opd->doctor
+                                ? trim($opd->doctor->name . ' ' . ($opd->doctor->surname ?? ''))
+                                : null,
+                            'doctor_id' => $opd->doctor ? $opd->doctor->id : null,
                             'type' => 'opd',
                         ];
                     });
-            }
             
-            $prescriptions = $prescriptions->merge($opdVisits);
-            \Log::info('OPD Visits found: ' . $opdVisits->count());
+                $prescriptions = $prescriptions->merge($opdVisits);
+                \Log::info('Unprescribed OPD visits found: ' . $opdVisits->count());
+            }
             
             // Get IPD Prescriptions (exclude already billed)
             $ipdQuery = IpdPrescription::join('ipd_details', 'ipd_prescription.ipd_id', '=', 'ipd_details.id')
@@ -604,7 +653,10 @@ class PathologyBillingController extends Controller
                         'case_id' => $prescription->prescription_number ?? 'IPDP' . str_pad($prescription->id, 4, '0', STR_PAD_LEFT),
                         'date' => $prescription->date ? $prescription->date->format('Y-m-d') : null,
                         'symptoms' => $prescription->finding_description ?? '',
-                        'doctor' => $prescription->prescribedBy ? $prescription->prescribedBy->name : null,
+                        'doctor' => $prescription->prescribedBy
+                            ? trim($prescription->prescribedBy->name . ' ' . ($prescription->prescribedBy->surname ?? ''))
+                            : null,
+                        'doctor_id' => $prescription->prescribedBy ? $prescription->prescribedBy->id : null,
                         'type' => 'ipd',
                         'prescription_id' => $prescription->id,
                         'ipd_id' => $prescription->ipd_id,
@@ -736,6 +788,61 @@ class PathologyBillingController extends Controller
             ],
             'tests' => $pathologyTests,
             'tpa' => $tpa, // Include TPA if available
+        ]);
+    }
+
+    /**
+     * API: Get pathology tests from the selected OPD prescription.
+     */
+    public function getOpdPrescriptionTests($prescriptionId)
+    {
+        $prescription = OpdPrescription::with(['opd', 'prescribedBy'])->find($prescriptionId);
+
+        if (!$prescription) {
+            return response()->json(['error' => 'Prescription not found'], 404);
+        }
+
+        $pathologyIds = array_values(array_filter(
+            array_map('intval', explode(',', (string) $prescription->pathology_id)),
+            function ($id) {
+                return $id > 0;
+            }
+        ));
+        $pathologies = Pathology::whereIn('id', $pathologyIds)->get()->keyBy('id');
+        $tests = collect($pathologyIds)
+            ->map(function ($pathologyId) use ($pathologies) {
+                $pathology = $pathologies->get($pathologyId);
+
+                if (!$pathology) {
+                    return null;
+                }
+
+                return [
+                    'id' => $pathology->id,
+                    'test_name' => $pathology->test_name,
+                    'test_name_base' => $pathology->test_name,
+                    'report_days' => $pathology->report_days ?? 0,
+                    'standard_charge_ipd' => $pathology->standard_charge_ipd ?? 0,
+                    'standard_charge_opd' => $pathology->standard_charge_opd ?? 0,
+                    'amount' => $pathology->standard_charge_opd ?? 0,
+                ];
+            })
+            ->filter()
+            ->values();
+
+        $doctor = $prescription->prescribedBy ?: optional($prescription->opd)->doctor;
+        $doctorName = $doctor
+            ? trim($doctor->name . ' ' . ($doctor->surname ?? ''))
+            : null;
+
+        return response()->json([
+            'prescription' => [
+                'id' => $prescription->id,
+                'date' => $prescription->date ? $prescription->date->format('Y-m-d') : null,
+                'doctor' => $doctorName,
+                'doctor_id' => $doctor ? $doctor->id : null,
+            ],
+            'tests' => $tests,
         ]);
     }
 

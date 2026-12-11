@@ -39,12 +39,12 @@
                                 <input type="hidden" name="patient_id" id="patient_id" required>
                                 <div id="patient_suggestions" class="autocomplete-suggestions"></div>
                             </div>
-                            <small class="text-muted">Start typing to see suggestions</small>
+                            <small class="text-muted">Type at least 3 characters to see suggestions</small>
                         </div>
                         <div class="col-md-3">
                             <label class="form-label">Case Reference <span class="text-danger">*</span></label>
                             <div class="autocomplete-container">
-                                <input type="text" id="prescription_search" class="form-control" placeholder="Search prescriptions" autocomplete="off">
+                                <input type="text" id="prescription_search" class="form-control" placeholder="Select or search prescription" autocomplete="off">
                                 <input type="hidden" name="case_reference_id" id="case_reference_id">
                                 <div id="prescription_suggestions" class="autocomplete-suggestions"></div>
                             </div>
@@ -266,6 +266,8 @@
 let testRowCount = 1;
 let patientData = @json($patients);
 let prescriptionData = [];
+let currentFocus = -1;
+let selectedCaseType = null;
 
 document.addEventListener('DOMContentLoaded', function() {
     console.log('Page loaded! JavaScript is working. Version: 2.0');
@@ -350,16 +352,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Function to determine customer type (IPD or OPD) based on selected prescription
     function getCustomerType() {
-        const caseReferenceId = document.getElementById('case_reference_id').value;
-        if (!caseReferenceId || !prescriptionData || prescriptionData.length === 0) {
-            return 'OPD'; // Default to OPD if no prescription selected
-        }
-        
-        const selectedPrescription = prescriptionData.find(p => p.id == caseReferenceId);
-        if (selectedPrescription && selectedPrescription.type === 'ipd') {
-            return 'IPD';
-        }
-        return 'OPD';
+        return selectedCaseType === 'ipd' ? 'IPD' : 'OPD';
     }
     
     // Test selection handler - Using jQuery with Select2
@@ -579,16 +572,16 @@ document.addEventListener('DOMContentLoaded', function() {
         const searchInput = document.getElementById('patient_search');
         const hiddenInput = document.getElementById('patient_id');
         const suggestionsDiv = document.getElementById('patient_suggestions');
-        let currentFocus = -1;
 
         searchInput.addEventListener('input', function() {
             const searchTerm = this.value.toLowerCase();
             suggestionsDiv.innerHTML = '';
             currentFocus = -1;
+            hiddenInput.value = '';
+            resetPatientCase();
 
-            if (!searchTerm) {
+            if (searchTerm.length < 3) {
                 suggestionsDiv.style.display = 'none';
-                hiddenInput.value = '';
                 return;
             }
 
@@ -641,22 +634,21 @@ document.addEventListener('DOMContentLoaded', function() {
         searchInput.addEventListener('input', function() {
             const searchTerm = this.value.toLowerCase();
             suggestionsDiv.innerHTML = '';
+            hiddenInput.value = '';
 
-            if (!searchTerm) {
-                suggestionsDiv.style.display = 'none';
-                hiddenInput.value = '';
-                return;
-            }
-            
             if (!prescriptionData || prescriptionData.length === 0) {
                 suggestionsDiv.style.display = 'none';
-                hiddenInput.value = '';
                 console.warn('No prescription data available. Please select a patient first.');
                 return;
             }
 
+            if (searchTerm.length > 0 && searchTerm.length < 3) {
+                suggestionsDiv.style.display = 'none';
+                return;
+            }
+
             const filtered = prescriptionData.filter(prescription => {
-                const caseId = (prescription.case_id || '').toLowerCase();
+                const caseId = String(prescription.case_id || '').toLowerCase();
                 const symptoms = (prescription.symptoms || '').toLowerCase();
                 const prescriptionNumber = (prescription.prescription_number || prescription.case_id || '').toLowerCase();
                 return caseId.includes(searchTerm) || 
@@ -671,35 +663,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     const div = document.createElement('div');
                     div.className = 'autocomplete-suggestion';
                     div.innerHTML = `
-                        <div class="suggestion-name">${prescription.case_id}</div>
+                        <div class="suggestion-name">${prescription.prescription_id ? 'Prescription No: ' : 'Case No: '}${prescription.case_id}</div>
                         <div class="suggestion-details">Date: ${prescription.date || 'N/A'} | ${prescription.symptoms || 'No symptoms'}</div>
                     `;
                     div.addEventListener('click', function() {
-                        searchInput.value = prescription.case_id;
-                        hiddenInput.value = prescription.id;
-                        suggestionsDiv.style.display = 'none';
-                        
-                        // If it's an IPD prescription, load the tests and also reload TPAs
-                        if (prescription.type === 'ipd' && prescription.prescription_id) {
-                            loadPrescriptionTests(prescription.prescription_id);
-                            const patientId = document.getElementById('patient_id').value;
-                            if (patientId) {
-                                loadPatientTpas(patientId, {
-                                    ipdId: prescription.ipd_id,
-                                    forceSelect: true,
-                                });
-                            }
-                        }
-                        
-                        // Recalculate charges for all selected tests based on new customer type
-                        const testRows = document.querySelectorAll('.test-row');
-                        testRows.forEach(row => {
-                            const testSelect = row.querySelector('.test_name');
-                            if (testSelect && testSelect.value) {
-                                // Trigger change event to recalculate with new customer type
-                                $(testSelect).trigger('change');
-                            }
-                        });
+                        selectPrescription(prescription);
                     });
                     suggestionsDiv.appendChild(div);
                 });
@@ -709,9 +677,48 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
+        searchInput.addEventListener('focus', function() {
+            if (!searchInput.value.trim() && prescriptionData.length > 0) {
+                searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        });
+
         document.addEventListener('click', function(e) {
             if (!e.target.closest('.autocomplete-container')) {
                 suggestionsDiv.style.display = 'none';
+            }
+        });
+    }
+
+    function selectPrescription(prescription) {
+        const searchInput = document.getElementById('prescription_search');
+        const hiddenInput = document.getElementById('case_reference_id');
+        const suggestionsDiv = document.getElementById('prescription_suggestions');
+
+        searchInput.value = prescription.case_id;
+        hiddenInput.value = prescription.id;
+        suggestionsDiv.style.display = 'none';
+        resetTestRows();
+        selectedCaseType = prescription.type;
+        selectReferenceDoctor(prescription.doctor_id, prescription.doctor);
+
+        if (prescription.type === 'ipd' && prescription.prescription_id) {
+            loadPrescriptionTests(prescription.prescription_id, 'ipd');
+            const patientId = document.getElementById('patient_id').value;
+            if (patientId) {
+                loadPatientTpas(patientId, {
+                    ipdId: prescription.ipd_id,
+                    forceSelect: true,
+                });
+            }
+        } else if (prescription.type === 'opd' && prescription.prescription_id) {
+            loadPrescriptionTests(prescription.prescription_id, 'opd');
+        }
+
+        document.querySelectorAll('.test-row').forEach(row => {
+            const testSelect = row.querySelector('.test_name');
+            if (testSelect && testSelect.value) {
+                $(testSelect).trigger('change');
             }
         });
     }
@@ -730,6 +737,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 return response.json();
             })
             .then(data => {
+                if (String(document.getElementById('patient_id').value) !== String(patientId)) {
+                    return;
+                }
+
                 console.log('Prescriptions loaded:', data);
                 prescriptionData = Array.isArray(data) ? data : [];
                 const prescriptionSearch = document.getElementById('prescription_search');
@@ -737,7 +748,16 @@ document.addEventListener('DOMContentLoaded', function() {
                 prescriptionSearch.value = '';
                 prescriptionHidden.value = '';
                 console.log('Total prescriptions loaded:', prescriptionData.length);
-                
+
+                const latestOpdPrescription = prescriptionData.find(prescription =>
+                    prescription.type === 'opd' && prescription.prescription_id
+                );
+
+                if (latestOpdPrescription) {
+                    selectPrescription(latestOpdPrescription);
+                } else if (document.activeElement === prescriptionSearch) {
+                    prescriptionSearch.dispatchEvent(new Event('input', { bubbles: true }));
+                }
                 // Show message if no prescriptions found
                 if (prescriptionData.length === 0) {
                     console.warn('No prescriptions found for this patient');
@@ -747,6 +767,67 @@ document.addEventListener('DOMContentLoaded', function() {
                 console.error('Error loading prescriptions:', error);
                 alert('Error loading prescriptions: ' + error.message);
             });
+    }
+
+    function resetPatientCase() {
+        const prescriptionSearch = document.getElementById('prescription_search');
+        const prescriptionHidden = document.getElementById('case_reference_id');
+        const suggestionsDiv = document.getElementById('prescription_suggestions');
+
+        prescriptionSearch.value = '';
+        prescriptionHidden.value = '';
+        suggestionsDiv.innerHTML = '';
+        suggestionsDiv.style.display = 'none';
+        prescriptionData = [];
+        selectedCaseType = null;
+        selectReferenceDoctor('', '');
+        resetTestRows();
+    }
+
+    function resetTestRows() {
+        const tbody = document.getElementById('testTableBody');
+        const rows = tbody.querySelectorAll('.test-row');
+        rows.forEach((row, index) => {
+            if (index > 0) {
+                row.remove();
+            }
+        });
+
+        const firstRow = tbody.querySelector('.test-row');
+        if (firstRow) {
+            const testSelect = firstRow.querySelector('.test_name');
+            testSelect.value = '';
+            firstRow.querySelectorAll('input[name$="[prescription_test_id]"]').forEach(input => input.remove());
+            if (window.jQuery && $.fn.select2) {
+                $(testSelect).trigger('change');
+            }
+            firstRow.querySelector('.report_days').value = '0';
+            firstRow.querySelector('.report_date').value = today;
+            firstRow.querySelector('.tax_percentage').value = '0';
+            firstRow.querySelector('.test_amount').value = '';
+        }
+
+        calculateTotals();
+    }
+
+    function selectReferenceDoctor(doctorId, doctorName) {
+        const doctorSelect = document.getElementById('doctor_id');
+        const normalize = value => String(value || '').toLowerCase().replace(/^dr\.?\s*/i, '').trim();
+        let selectedOption = doctorId
+            ? Array.from(doctorSelect.options).find(option => option.value === String(doctorId))
+            : null;
+
+        if (!selectedOption && doctorName) {
+            const normalizedName = normalize(doctorName);
+            selectedOption = Array.from(doctorSelect.options).find(option =>
+                normalize(option.text) === normalizedName
+            );
+        }
+
+        doctorSelect.value = selectedOption ? selectedOption.value : '';
+        if (window.jQuery && $.fn.select2) {
+            $(doctorSelect).trigger('change');
+        }
     }
 
     function loadPatientTpas(patientId, options) {
@@ -814,9 +895,10 @@ document.addEventListener('DOMContentLoaded', function() {
             });
     }
 
-    function loadPrescriptionTests(prescriptionId) {
+    function loadPrescriptionTests(prescriptionId, type) {
         console.log('Loading prescription tests for ID:', prescriptionId);
-        const url = `{{ url('/pathology/billing/api/prescription-tests') }}/${prescriptionId}`;
+        const endpoint = type === 'opd' ? 'opd-tests' : 'prescription-tests';
+        const url = `{{ url('/pathology/billing/api') }}/${endpoint}/${prescriptionId}`;
         console.log('Fetching prescription tests from URL:', url);
         fetch(url)
             .then(response => {
@@ -862,6 +944,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         } else {
                             // Create new row by cloning the first row structure
                             const newRow = firstRow.cloneNode(true);
+                            newRow.querySelectorAll('input[name$="[prescription_test_id]"]').forEach(input => input.remove());
                             // Update the name attributes
                             const rowIndex = index;
                             newRow.querySelectorAll('input, select').forEach(input => {
@@ -916,63 +999,8 @@ document.addEventListener('DOMContentLoaded', function() {
                         row.querySelector('.test_amount').value = test.amount || 0;
                     });
                     
-                    // Update doctor if available
-                    if (data.prescription) {
-                        const doctorSelect = document.getElementById('doctor_id');
-                        let doctorFound = false;
-                        
-                        // First try to match by doctor_id if available
-                        if (data.prescription.doctor_id) {
-                            for (let option of doctorSelect.options) {
-                                if (option.value == data.prescription.doctor_id) {
-                                    doctorSelect.value = option.value;
-                                    doctorFound = true;
-                                    console.log('Doctor found by ID:', option.value, option.text);
-                                    
-                                    // Trigger Select2 update if it's initialized
-                                    if (window.jQuery && $.fn.select2) {
-                                        $(doctorSelect).trigger('change');
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        // If not found by ID, try to match by name
-                        if (!doctorFound && data.prescription.doctor) {
-                            const doctorName = data.prescription.doctor.toLowerCase().trim();
-                            console.log('Looking for doctor by name:', doctorName);
-                            
-                            // Remove "Dr." prefix if present for matching
-                            const doctorNameClean = doctorName.replace(/^dr\.?\s*/i, '').trim();
-                            
-                            for (let option of doctorSelect.options) {
-                                const optionText = option.text.toLowerCase().trim();
-                                const optionTextClean = optionText.replace(/^dr\.?\s*/i, '').trim();
-                                
-                                // Check if option text contains doctor name or vice versa
-                                if (optionTextClean.includes(doctorNameClean) || doctorNameClean.includes(optionTextClean)) {
-                                    doctorSelect.value = option.value;
-                                    doctorFound = true;
-                                    console.log('Doctor found by name:', option.value, option.text);
-                                    
-                                    // Trigger Select2 update if it's initialized
-                                    if (window.jQuery && $.fn.select2) {
-                                        $(doctorSelect).trigger('change');
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        if (!doctorFound) {
-                            console.warn('Doctor not found in dropdown:', data.prescription.doctor);
-                            // Try to set doctor_name field if it exists
-                            const doctorNameInput = document.querySelector('input[name="doctor_name"]');
-                            if (doctorNameInput) {
-                                doctorNameInput.value = data.prescription.doctor || '';
-                            }
-                        }
+                    if (data.prescription && (data.prescription.doctor_id || data.prescription.doctor)) {
+                        selectReferenceDoctor(data.prescription.doctor_id, data.prescription.doctor);
                     }
                     
                     // Always refresh TPA + insurance from this IPD admission (latest values)
@@ -988,7 +1016,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
                     calculateTotals();
                 } else {
-                    alert('No pathology tests found in this prescription.');
+                    if (type === 'ipd') {
+                        alert('No pathology tests found in this prescription.');
+                    }
                 }
             })
             .catch(error => {

@@ -1046,6 +1046,7 @@ Route::prefix('pathology/billing/api')->group(function () {
     Route::get('/patient-tpas/{patientId}', [PathologyBillingController::class, 'getPatientTpas'])->name('pathology.billing.api.patient-tpas');
     Route::get('/tpa-charge', [PathologyBillingController::class, 'getTpaCharge'])->name('pathology.billing.api.tpa-charge');
     Route::get('/prescription-tests/{prescriptionId}', [PathologyBillingController::class, 'getPrescriptionTests'])->name('pathology.billing.api.prescription-tests');
+    Route::get('/opd-tests/{opdId}', [PathologyBillingController::class, 'getOpdPrescriptionTests'])->name('pathology.billing.api.opd-tests');
 });
 
 // Radiology Test Routes
