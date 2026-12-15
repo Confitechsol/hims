@@ -20,6 +20,7 @@
 /storage/pail
 /vendor
 /vendor_old
+/dist-encoded
 Homestead.json
 Homestead.yaml
 Thumbs.db
@@ -28,4 +29,5 @@ Thumbs.db
 *.txt
 *.sql
 vendor.zip
+!scripts/encode/**
 

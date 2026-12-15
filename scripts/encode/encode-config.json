@@ -1,0 +1,58 @@
+{
+  "php_target": "8.2",
+  "encode_paths": [
+    "app"
+  ],
+  "copy_only_paths": [
+    "bootstrap",
+    "config",
+    "database",
+    "public",
+    "resources",
+    "routes",
+    "storage",
+    "artisan",
+    "composer.json",
+    "composer.lock"
+  ],
+  "exclude_from_release": [
+    ".git",
+    ".cursor",
+    ".idea",
+    ".vscode",
+    ".env",
+    ".env.backup",
+    ".env.production",
+    "node_modules",
+    "tests",
+    "phpunit.xml",
+    "phpunit.xml.dist",
+    "storage/logs",
+    "storage/framework/cache",
+    "storage/framework/sessions",
+    "storage/framework/views",
+    "storage/pail",
+    "dist-encoded",
+    "scripts/encode"
+  ],
+  "never_encode_globs": [
+    "*.blade.php",
+    "*.js",
+    "*.css",
+    "*.vue",
+    "*.json",
+    "*.md",
+    "*.txt",
+    "*.sql",
+    "*.env*",
+    "composer.json",
+    "composer.lock"
+  ],
+  "notes": [
+    "Requires installed ionCube Encoder (Pro recommended for domain/IP license).",
+    "Script cannot encrypt without ionCube — it only automates encode + package.",
+    "Blade templates are copied as plain files (not encoded) for Laravel compatibility.",
+    "vendor/ is copied as-is (Composer packages). Do not encode vendor unless you test thoroughly.",
+    "Use --allow-reflection-all so Laravel DI/reflection works on encoded app classes."
+  ]
+}
