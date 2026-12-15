@@ -34,6 +34,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Barryvdh\DomPDF\Facade\Pdf;
 use App\Models\Pathology;
 use App\Models\Radio;
 use App\Models\DoseInterval;
@@ -50,8 +51,12 @@ class OpdController extends Controller
     {
         $search      = $request->get('search');
         $isOpdTab    = $request->get('tab', 'opd') == 'opd';
+        $perPage     = (int) $request->input('per_page', 10);
+        if ($perPage <= 0) {
+            $perPage = 10;
+        }
         $doctors     = Doctor::all();
-        $references = ['Direct', 'Doctor', 'Marketer', 'Other'];
+        $references = ['Direct', 'Doctor', 'Marketer','Parcto Opd','Medibuddy','Easy Health', 'Other'];
         $opdSymptoms = [];
         if ($isOpdTab) {
             $opdDetails = OpdDetail::with('patient.bloodGroup', 'doctor', 'chargeCategory', 'charge')
@@ -67,7 +72,7 @@ class OpdController extends Controller
                         //         $d->where('name', 'LIKE', "%{$search}%");
                         //     });
                     });
-                })->get();
+                })->paginate($perPage)->withQueryString();
             foreach ($opdDetails as $opdDetail) {
                 // Split comma-separated symptom IDs and clean up
                 $symptomIds = array_filter(
@@ -92,7 +97,7 @@ class OpdController extends Controller
                             ->orWhere('mobileno', 'LIKE', "%{$search}%")
                             ->orWhere('email', 'LIKE', "%{$search}%");
                     });
-                })->get();
+                })->paginate($perPage)->withQueryString();
             $opd = $patients;
             // dd($opd[1]->opds[0]->doctor);
             // dd($opd);
@@ -115,23 +120,23 @@ class OpdController extends Controller
             'charge_category'      => 'required|exists:charge_categories,id',
             'charge'               => 'required|exists:charges,id',
             'standard_charge'      => 'required|numeric|min:0',
-            'applied_charge'       => 'required|numeric|min:0',
-            'discount'             => 'required|numeric|min:0',
-            'tax'                  => 'nullable|numeric|min:0',
+           // 'applied_charge'       => 'required|numeric|min:0',
+           // 'discount'             => 'required|numeric|min:0',
+          //  'tax'                  => 'nullable|numeric|min:0',
             'amount'               => 'required|numeric|min:0',
             'payment_mode'         => 'nullable|string|max:50',
             'payment_date'         => 'nullable|date',
             'paid_amount'          => 'required|numeric|min:0',
             'live_consultation'    => 'nullable|string|max:100',
             'symptoms_type'        => 'nullable|array',
-            'symptoms_type.*'      => 'nullable|string',
-            'symptoms_title'       => 'nullable|array',
-            'symptoms_title.*'     => 'nullable|string',
-            'symptoms_description' => 'nullable|string',
-            'allergies'            => 'nullable|string',
-            'note'                 => 'nullable|string',
-            'status'               => 'nullable|string|max:50',
-            'apply_tpa'            => 'nullable|string|max:10',
+            'symptoms_type.*'      => 'nullable|integer|exists:symptoms_classification,id',
+            // 'symptoms_title'       => 'nullable|array',
+            // 'symptoms_title.*'     => 'nullable|string',
+            // 'symptoms_description' => 'nullable|string',
+            // 'allergies'            => 'nullable|string',
+            // 'note'                 => 'nullable|string',
+            // 'status'               => 'nullable|string|max:50',
+            // 'apply_tpa'            => 'nullable|string|max:10',
         ]);
 
         DB::beginTransaction();
@@ -149,10 +154,12 @@ class OpdController extends Controller
                 (array) $request->symptoms_title,
                 fn ($title) => $title !== null && $title !== ''
             );
-            $implodedSymptomType  = implode(", ", $symptomType);
             $implodedSymptomTitle = implode(", ", $symptomTitle);
 
-            $lastOpd = OpdDetail::orderBy('id', 'desc')->first();
+            $lastOpd = OpdDetail::whereNotNull('opd_no')
+                ->where('opd_no', '!=', '')
+                ->orderBy('id', 'desc')
+                ->first();
             if ($lastOpd && preg_match('/OPDN(\d+)/', $lastOpd->opd_no, $matches)) {
                 $lastNumber = intval($matches[1]);
             } else {
@@ -183,22 +190,22 @@ class OpdController extends Controller
 
             // Billing / Payment
             $opd->standard_charge = $request->standard_charge ?? 0;
-            $opd->applied_charge  = $request->applied_charge;
-            $opd->discount        = $request->discount;
-            $opd->tax             = $request->tax ?? 0;
-            $opd->amount          = $request->amount ?? 0;
+         //   $opd->applied_charge  = $request->applied_charge;
+        //    $opd->discount        = $request->discount;
+        //    $opd->tax             = $request->tax ?? 0;
+        //    $opd->amount          = $request->amount ?? 0;
             $opd->paid_amount     = $request->paid_amount;
             $opd->payment_date    = $request->payment_date;
             $opd->payment_mode    = $request->payment_mode;
 
             // Misc
             $opd->live_consultation    = $request->live_consultation;
-            $opd->symptoms_type        = $implodedSymptomType ?? "";
-            $opd->symptoms_title       = $implodedSymptomTitle ?? "";
-            $opd->symptoms_description = $request->symptoms_description;
-            $opd->allergies            = $request->allergies;
-            $opd->note                 = $request->note;
-            $opd->status               = $request->status ?? 'Active';
+            // $opd->symptoms_type        = $implodedSymptomType ?? "";
+            // $opd->symptoms_title       = $implodedSymptomTitle ?? "";
+            // $opd->symptoms_description = $request->symptoms_description;
+            // $opd->allergies            = $request->allergies;
+            // $opd->note                 = $request->note;
+            // $opd->status               = $request->status ?? 'Active';
             $opd->created_by           = Auth::user()->id ?? null;
             $opd->opd_no               = $opdNo;
             // Save OPD Record
@@ -248,7 +255,7 @@ class OpdController extends Controller
             $visitDetail->case_type         = $request->case_type;
             $visitDetail->appointment_date  = $request->appointment_date;
 
-            $visitDetail->symptoms_type = $implodedSymptomType;
+            $visitDetail->symptoms_type = $symptomType ? (int) reset($symptomType) : null;
             $visitDetail->symptoms      = $implodedSymptomTitle ?? "";
 
             $visitDetail->bp          = $request->bp;
@@ -281,8 +288,8 @@ class OpdController extends Controller
             return redirect()->route('opd')->with('success', 'OPD record created successfully . ');
         } catch (\Exception $e) {
             DB::rollBack();
-            dd($e);
-            return redirect()->back()->withInput()->with('error', 'Failed to save OPD record: ' . $e->getMessage());
+            Log::error('Failed to store OPD record.', ['exception' => $e]);
+            return redirect()->back()->withInput()->with('error', 'Failed to save OPD record. Please try again.');
         }
     }
 
@@ -291,25 +298,28 @@ class OpdController extends Controller
         $opd     = OpdDetail::with('patient', 'doctor', 'chargeCategory', 'charge')->where('id', $id)->firstOrFail();
         $doctors = Doctor::all();
 
-        $symptomTypeIds = array_filter(
-            explode(', ', $opd->symptoms_type),
-            fn ($id) => $id !== null && trim($id) !== ''
-        );
-        $symptomIds = array_filter(
-            explode(', ', $opd->symptoms_title),
-            fn ($id) => $id !== null && trim($id) !== ''
-        );
+        // $symptomTypeIds = array_filter(
+        //     explode(', ', $opd->symptoms_type ?? ''),
+        //     fn ($id) => $id !== null && trim($id) !== ''
+        // );
+        // $symptomIds = array_filter(
+        //     explode(', ', $opd->symptoms_title ?? ''),
+        //     fn ($id) => $id !== null && trim($id) !== ''
+        // );
 
-        // Fetch symptoms related to this OPD
-        // $symptomTypes = ! empty($symptomTypeIds)
-        //     ? SymptomsClassification::whereIn('id', $symptomTypeIds)->get()
-        //     : collect(); // return empty collection if no symptoms
-        $symptoms = !empty($symptomIds)
-            ? Symptom::whereIn('id', $symptomIds)->get()
-            : collect(); // return empty collection if no symptoms
+        // // Fetch symptoms related to this OPD
+        // $symptoms = !empty($symptomIds)
+        //     ? Symptom::whereIn('id', $symptomIds)->get()
+        //     : collect();
 
-        $allSymptomTypes = SymptomsClassification::all();
-        return view('admin.opd.edit-opd', compact('opd', 'doctors', 'symptomTypeIds', 'allSymptomTypes', 'symptoms'));
+        // $allSymptomTypes = SymptomsClassification::all();
+        return view('admin.opd.edit-opd', compact(
+            'opd',
+            'doctors'
+            // 'symptomTypeIds',
+            // 'allSymptomTypes',
+            // 'symptoms'
+        ));
     }
 
     public function update(Request $request, $id)
@@ -335,23 +345,23 @@ class OpdController extends Controller
         $validator = Validator::make($request->all(), [
             'appointment_date'     => 'required|date',
             'old_patient'          => 'required|string',
-            'casualty'             => 'required|string',
+            'casualty'             => 'nullable|string',
             'reference'            => 'nullable|string',
             'consultant_doctor'    => 'required|exists:doctor,id',
             'payment_date'         => 'nullable|date',
             'paid_amount'          => 'required|numeric|min:0',
             'payment_mode'         => 'nullable|string|max:50',
-            'symptoms_type'        => 'required|array',
+            'symptoms_type'        => 'nullable|array',
             'symptoms_type.*'      => 'string',
-            'symptoms_title'       => 'required|array',
+            'symptoms_title'       => 'nullable|array',
             'symptoms_title.*'     => 'string',
-            'symptoms_description' => 'required|string',
+            'symptoms_description' => 'nullable|string',
             'known_allergies'      => 'nullable|string',
             'note'                 => 'nullable|string',
         ]);
 
         if ($validator->fails()) {
-            dd($validator->errors()->all()); // 👈 will show validation errors
+            return redirect()->back()->withErrors($validator)->withInput();
         }
 
         DB::beginTransaction();
@@ -361,10 +371,6 @@ class OpdController extends Controller
             return redirect()->back()->with('error', 'User not authenticated or hospital ID missing.');
         }
         try {
-            $symptomType          = array_filter($request->symptoms_type, fn ($type) => $type !== null && $type !== '');
-            $symptomTitle         = array_filter($request->symptoms_title, fn ($title) => $title !== null && $title !== '');
-            $implodedSymptomType  = implode(", ", $symptomType);
-            $implodedSymptomTitle = implode(", ", $symptomTitle);
             // 🔹 Update OPD record
             $opd = OpdDetail::findOrFail($id);
             // dd($opd);
@@ -374,7 +380,9 @@ class OpdController extends Controller
             // Visit Details
             $opd->appointment_date = $request->appointment_date;
             $opd->case_type        = $request->old_patient;
-            $opd->casualty         = $request->casualty;
+            if ($request->has('casualty')) {
+                $opd->casualty = $request->casualty;
+            }
             $opd->reference        = $request->reference;
 
             // Billing / Payment
@@ -383,11 +391,29 @@ class OpdController extends Controller
             $opd->payment_mode = $request->payment_mode;
 
             // Misc
-            $opd->symptoms_type        = $implodedSymptomType ?? "";
-            $opd->symptoms_title       = $implodedSymptomTitle ?? "";
-            $opd->symptoms_description = $request->symptoms_description;
-            $opd->allergies            = $request->known_allergies;
-            $opd->note                 = $request->note;
+            if ($request->has('symptoms_type')) {
+                $symptomType = array_filter(
+                    (array) $request->input('symptoms_type'),
+                    fn ($type) => $type !== null && $type !== ''
+                );
+                $opd->symptoms_type = implode(", ", $symptomType);
+            }
+            if ($request->has('symptoms_title')) {
+                $symptomTitle = array_filter(
+                    (array) $request->input('symptoms_title'),
+                    fn ($title) => $title !== null && $title !== ''
+                );
+                $opd->symptoms_title = implode(", ", $symptomTitle);
+            }
+            if ($request->has('symptoms_description')) {
+                $opd->symptoms_description = $request->symptoms_description;
+            }
+            if ($request->has('known_allergies')) {
+                $opd->allergies = $request->known_allergies;
+            }
+            if ($request->has('note')) {
+                $opd->note = $request->note;
+            }
             // Save OPD Record
             $opd->save();
 
@@ -452,6 +478,33 @@ class OpdController extends Controller
         // dd($symptoms);
 
         return response()->json($symptoms, 200, [], JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function downloadPdf(Request $request, $id)
+    {
+        $opd = OpdDetail::with(['patient', 'doctor.department', 'doctor.staffDesignation'])->findOrFail($id);
+        $symptomTypeIds = array_filter(array_map('trim', explode(',', (string) $opd->symptoms_type)));
+        $symptomIds = array_filter(array_map('trim', explode(',', (string) $opd->symptoms_title)));
+        $symptomTypes = $symptomTypeIds
+            ? SymptomsClassification::whereIn('id', $symptomTypeIds)->get()
+            : collect();
+        $symptoms = $symptomIds
+            ? Symptom::whereIn('id', $symptomIds)->get()
+            : collect();
+
+        $pdf = Pdf::loadView('admin.opd.pdf', [
+            'opd' => $opd,
+            'symptomTypes' => $symptomTypes,
+            'symptoms' => $symptoms,
+            'includeHeader' => $request->boolean('include_header', true),
+            'includeFooter' => $request->boolean('include_footer', true),
+            'showDoctorDetails' => $request->boolean('show_doctor_details', true),
+        ])->setPaper('A4', 'portrait');
+
+        $opdNumber = $opd->opd_no ?: 'OPD-' . $opd->id;
+        $filename = 'OPD_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $opdNumber) . '.pdf';
+
+        return $pdf->stream($filename, ['Attachment' => false]);
     }
 
     public function showOpd(Request $request, $id)
@@ -762,6 +815,7 @@ class OpdController extends Controller
             'doctor_id'        => 'required|exists:doctor,id',
 
             'symptoms_type'    => 'nullable|array',
+            'symptoms_type.*'      => 'nullable|integer|exists:symptoms_classification,id',
             'symptoms_title'   => 'nullable|array',
 
             'bp'               => 'nullable|string',
@@ -783,9 +837,8 @@ class OpdController extends Controller
 
         try {
 
-            $symptomType          = array_filter($request->symptoms_type, fn ($type) => $type !== null && $type !== '');
-            $symptomTitle         = array_filter($request->symptoms_title, fn ($title) => $title !== null && $title !== '');
-            $implodedSymptomType  = implode(", ", $symptomType);
+            $symptomType          = array_filter((array) $request->input('symptoms_type', []), fn ($type) => $type !== null && $type !== '');
+            $symptomTitle         = array_filter((array) $request->input('symptoms_title', []), fn ($title) => $title !== null && $title !== '');
             $implodedSymptomTitle = implode(", ", $symptomTitle);
 
             DB::beginTransaction();
@@ -824,7 +877,7 @@ class OpdController extends Controller
             $visit->case_type        = $request->case_type;
             $visit->appointment_date = $request->appointment_date;
 
-            $visit->symptoms_type = $implodedSymptomType ?? "";
+            $visit->symptoms_type = $symptomType ? (int) reset($symptomType) : null;
             $visit->symptoms      = $implodedSymptomTitle ?? "";
             $visit->bp            = $request->bp;
             $visit->height        = $request->height;
@@ -990,7 +1043,9 @@ class OpdController extends Controller
             ],
         ]);
 
-        return redirect()->back()->with('success', 'Prescription updated successfully.');
+        return redirect()
+            ->route('opd.show', ['id' => $prescription->opd_id, 'tab' => 'prescription'])
+            ->with('success', 'Prescription updated successfully.');
     }
     public function printPrescription(){
         return "Under Development";

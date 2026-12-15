@@ -3249,6 +3249,13 @@
     <!-- Chart.js -->
     <script>
         document.addEventListener('DOMContentLoaded', function() {
+            if (new URLSearchParams(window.location.search).get('tab') === 'prescription') {
+                const prescriptionTab = document.querySelector('[data-bs-toggle="tab"][href="#prescription"]');
+                if (prescriptionTab && window.bootstrap && window.bootstrap.Tab) {
+                    new bootstrap.Tab(prescriptionTab).show();
+                }
+            }
+
             if (window.Chart) {
                 var ctx = document.getElementById('chartLine1').getContext('2d');
                 var chartLine1 = new Chart(ctx, {

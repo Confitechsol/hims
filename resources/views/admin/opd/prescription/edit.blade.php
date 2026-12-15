@@ -139,7 +139,7 @@
                                         @foreach ($prescription->medicines as $index => $medicine)
                                             <div class="medicine-row row mt-3" data-row="{{ $index + 1 }}"
                                                 id="row{{ $index + 1 }}"
-                                                data-category-id="{{ $medicine->pharmacy->medicine_category_id ?? ($medicine->pharmacy->medicineCategory->id ?? '') }}"
+                                                data-category-id="{{ optional($medicine->pharmacy)->medicine_category_id ?? '' }}"
                                                 data-medicine-id="{{ $medicine->pharmacy_id }}"
                                                 data-dosage-id="{{ $medicine->medicine_dosage_id }}"
                                                 data-interval-id="{{ $medicine->dose_interval_id }}"
@@ -153,7 +153,7 @@
                                                             <option value="">Select</option>
                                                             @foreach ($medicineCategories as $medicineCategory)
                                                                 <option value="{{ $medicineCategory->id }}"
-                                                                    {{ $medicine->pharmacy->medicine_category_id == $medicineCategory->id ? 'selected' : '' }}>
+                                                                    {{ optional($medicine->pharmacy)->medicine_category_id == $medicineCategory->id ? 'selected' : '' }}>
                                                                     {{ $medicineCategory->medicine_category }}
                                                                 </option>
                                                             @endforeach
@@ -167,8 +167,13 @@
                                                             data-rowid="{{ $index + 1 }}" style="width:100%"
                                                             name="medicines[]"
                                                             data-medicine-id="{{ $medicine->pharmacy_id }}"
-                                                            data-medicine_category_id="{{ $medicine->pharmacy->medicine_category_id }}">
+                                                            data-medicine_category_id="{{ optional($medicine->pharmacy)->medicine_category_id ?? '' }}">
                                                             <option value="">Select</option>
+                                                            @if (!$medicine->pharmacy)
+                                                                <option value="{{ $medicine->pharmacy_id }}" selected>
+                                                                    Unavailable medicine (ID: {{ $medicine->pharmacy_id }})
+                                                                </option>
+                                                            @endif
                                                         </select>
                                                     </div>
                                                 </div>

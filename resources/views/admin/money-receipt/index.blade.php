@@ -144,9 +144,28 @@
 
                 <!-- Pagination -->
                 @if($receipts->hasPages())
-                <div class="mt-3">
-                    {{ $receipts->appends(request()->query())->links() }}
-                </div>
+                    <div class="mt-3">
+                        @if ($receipts->onFirstPage())
+                            <button class="btn btn-outline-secondary btn-sm me-1" disabled>« Prev</button>
+                        @else
+                            <a href="{{ $receipts->appends(request()->query())->previousPageUrl() }}"
+                                class="btn btn-outline-secondary btn-sm me-1">« Prev</a>
+                        @endif
+
+                        @for ($page = 1; $page <= $receipts->lastPage(); $page++)
+                            <a href="{{ $receipts->appends(request()->query())->url($page) }}"
+                                class="btn btn-sm {{ $page == $receipts->currentPage() ? 'btn-primary' : 'btn-outline-secondary' }} me-1">
+                                {{ $page }}
+                            </a>
+                        @endfor
+
+                        @if ($receipts->hasMorePages())
+                            <a href="{{ $receipts->appends(request()->query())->nextPageUrl() }}"
+                                class="btn btn-outline-secondary btn-sm">Next »</a>
+                        @else
+                            <button class="btn btn-outline-secondary btn-sm" disabled>Next »</button>
+                        @endif
+                    </div>
                 @endif
             </div>
         </div>

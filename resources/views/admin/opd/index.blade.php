@@ -105,7 +105,7 @@
                                                     <th>Patient Name</th>
                                                     <th>Consultant</th>
                                                     <th>Reference</th>
-                                                    <th>Symptoms</th>
+                                                    <th>Mobile no</th>
                                                     <th>Admission Date</th>
                                                     <th>Action</th>
                                                 </tr>
@@ -113,23 +113,14 @@
                                             <tbody>
                                                 @foreach ($opd as $opdDetails)
                                                     <tr>
-                                                        <td>{{ $loop->iteration }}</td>
+                                                        <td>{{ $opd->firstItem() + $loop->index }}</td>
                                                         <td><a href="{{ route('opd.show', [$opdDetails->id]) }}"
                                                                 class="text-primary">{{ $opdDetails->opd_no }}</a>
                                                         </td>
                                                         <td>{{ $opdDetails->patient->patient_name }}</td>
                                                         <td>{{ $opdDetails->doctor->name ?? '-' }}</td>
                                                         <td>{{ $opdDetails->reference ?? '-' }}</td>
-                                                        <td>
-                                                            @if (isset($opdSymptoms[$opdDetails->opd_no]) && count($opdSymptoms[$opdDetails->opd_no]) > 0)
-                                                                @foreach ($opdSymptoms[$opdDetails->opd_no] as $symptom)
-                                                                    <span
-                                                                        class="badge bg-primary me-1">{{ $symptom->symptoms_title }}</span>
-                                                                @endforeach
-                                                            @else
-                                                                -
-                                                            @endif
-                                                        </td>
+                                                        <td>{{ $opdDetails->patient->mobileno ?? '-' }}</td>
                                                         <td>{{ \Carbon\Carbon::parse($opdDetails->created_at)->format('d-M-Y') }}
                                                         </td>
                                                         <td>
@@ -138,7 +129,14 @@
                                                                 class="fs-18 p-1 btn btn-icon btn-sm btn-soft-success rounded-pill"
                                                                 data-id="{{ $opdDetails->id }}">
                                                                 <i class="ti ti-pencil"></i></a>
-                                                            
+                                                            <button type="button"
+                                                                class="fs-18 p-1 btn btn-icon btn-sm btn-soft-danger rounded-pill"
+                                                                data-bs-toggle="modal"
+                                                                data-bs-target="#opdPdfOptionsModal"
+                                                                data-pdf-url="{{ route('opd.pdf', [$opdDetails->id]) }}"
+                                                                title="Download OPD PDF">
+                                                                <i class="ti ti-file-type-pdf"></i>
+                                                            </button>
                                                         </td>
                                                     </tr>
                                                 @endforeach
@@ -146,6 +144,28 @@
 
                                         </table>
                                     </div>
+                                    @if ($opd->hasPages())
+                                        <div class="mt-3" id="pagination-wrapper">
+                                            @if ($opd->onFirstPage())
+                                                <button class="btn btn-outline-secondary btn-sm me-1" disabled>« Prev</button>
+                                            @else
+                                                <a href="{{ $opd->previousPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm me-1">« Prev</a>
+                                            @endif
+                                            @for ($i = 1; $i <= $opd->lastPage(); $i++)
+                                                <a href="{{ $opd->url($i) }}"
+                                                    class="btn btn-sm {{ $i == $opd->currentPage() ? 'btn-primary' : 'btn-outline-secondary' }}">
+                                                    {{ $i }}
+                                                </a>
+                                            @endfor
+                                            @if ($opd->hasMorePages())
+                                                <a href="{{ $opd->nextPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm ms-1">Next »</a>
+                                            @else
+                                                <button class="btn btn-outline-secondary btn-sm ms-1" disabled>Next »</button>
+                                            @endif
+                                        </div>
+                                    @endif
                                 @else
                                     <div class="table-responsive">
                                         <table class="table mb-0">
@@ -166,7 +186,7 @@
                                             <tbody>
                                                 @foreach ($opd as $opdDetails)
                                                     <tr>
-                                                        <td>{{ $loop->iteration }}</td>
+                                                        <td>{{ $opd->firstItem() + $loop->index }}</td>
                                                         <td><a href="#"
                                                                 class="text-primary">{{ $opdDetails->patient_name }}</a>
                                                         </td>
@@ -199,6 +219,28 @@
 
                                         </table>
                                     </div>
+                                    @if ($opd->hasPages())
+                                        <div class="mt-3" id="pagination-wrapper">
+                                            @if ($opd->onFirstPage())
+                                                <button class="btn btn-outline-secondary btn-sm me-1" disabled>« Prev</button>
+                                            @else
+                                                <a href="{{ $opd->previousPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm me-1">« Prev</a>
+                                            @endif
+                                            @for ($i = 1; $i <= $opd->lastPage(); $i++)
+                                                <a href="{{ $opd->url($i) }}"
+                                                    class="btn btn-sm {{ $i == $opd->currentPage() ? 'btn-primary' : 'btn-outline-secondary' }}">
+                                                    {{ $i }}
+                                                </a>
+                                            @endfor
+                                            @if ($opd->hasMorePages())
+                                                <a href="{{ $opd->nextPageUrl() }}"
+                                                    class="btn btn-outline-secondary btn-sm ms-1">Next »</a>
+                                            @else
+                                                <button class="btn btn-outline-secondary btn-sm ms-1" disabled>Next »</button>
+                                            @endif
+                                        </div>
+                                    @endif
                                 @endif
                             </div>
 
@@ -289,6 +331,68 @@
             </div>
         </div>
     </div>
+
+    <div class="modal fade" id="opdPdfOptionsModal" tabindex="-1" aria-labelledby="opdPdfOptionsLabel"
+        aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <form id="opdPdfOptionsForm" method="GET" action="#" target="_blank">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="opdPdfOptionsLabel">OPD PDF Options</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="form-check form-switch mb-3">
+                            <input type="hidden" name="include_header" value="0">
+                            <input class="form-check-input" type="checkbox" name="include_header" value="1"
+                                id="opdPdfIncludeHeader" checked>
+                            <label class="form-check-label" for="opdPdfIncludeHeader">Include letterhead header</label>
+                        </div>
+                        <div class="form-check form-switch mb-3">
+                            <input type="hidden" name="include_footer" value="0">
+                            <input class="form-check-input" type="checkbox" name="include_footer" value="1"
+                                id="opdPdfIncludeFooter" checked>
+                            <label class="form-check-label" for="opdPdfIncludeFooter">Include letterhead footer</label>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input type="hidden" name="show_doctor_details" value="0">
+                            <input class="form-check-input" type="checkbox" name="show_doctor_details" value="1"
+                                id="opdPdfDoctorDetails" checked>
+                            <label class="form-check-label" for="opdPdfDoctorDetails">
+                                Show doctor name and registration number
+                            </label>
+                        </div>
+                        <small class="text-muted d-block mt-3">
+                            The PDF opens in a new tab. Use the PDF viewer to print or download it.
+                        </small>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="ti ti-file-type-pdf"></i> Open PDF
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const pdfModal = document.getElementById('opdPdfOptionsModal');
+            const pdfForm = document.getElementById('opdPdfOptionsForm');
+
+            if (!pdfModal || !pdfForm) {
+                return;
+            }
+
+            pdfModal.addEventListener('show.bs.modal', function(event) {
+                const trigger = event.relatedTarget;
+                if (trigger) {
+                    pdfForm.action = trigger.getAttribute('data-pdf-url');
+                }
+            });
+        });
+    </script>
 
     {{-- create OPD modal --}}
     @include('components.modals.opd-create-modal')

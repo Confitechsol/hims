@@ -107,6 +107,9 @@ class MoneyReceiptController extends Controller
             'EXTRA PLATE CHARGES',
             'DISPOSABLE CHARGES',
             'Dialysis',
+            'REG.FEES',
+            'REG.FEES+OPD Doctor Consultation',
+
         ];
         $paymentModes = ['Cash', 'Cheque', 'Card', 'UPI', 'Online', 'Transfer to Bank Account', 'Other'];
         
@@ -123,7 +126,7 @@ class MoneyReceiptController extends Controller
     {
         $request->validate([
             'payment_date' => 'required|date',
-            'receipt_type' => 'required|in:Current,Patient Due,Corporate Due,In Admissible,Booking,Refund,OPD Doctor Consultation,OPD Pathology,OPD Radiology,IPD Pathology,IPD Radiology,IPD Pharmacy,EXTRA BED CHARGES,EXTRA PLATE CHARGES,DISPOSABLE CHARGES,Dialysis',
+            'receipt_type' => 'required|in:Current,Patient Due,Corporate Due,In Admissible,Booking,Refund,OPD Doctor Consultation,OPD Pathology,OPD Radiology,IPD Pathology,IPD Radiology,IPD Pharmacy,EXTRA BED CHARGES,EXTRA PLATE CHARGES,DISPOSABLE CHARGES,Dialysis,REG.FEES,REG.FEES+OPD Doctor Consultation',
             'amount' => 'required|numeric|min:0.01',
             'discount' => 'nullable|numeric|min:0',
             'payment_mode' => 'required|string',
@@ -215,7 +218,7 @@ class MoneyReceiptController extends Controller
         // via receipt_type; IpdBillingController now subtracts Refund amounts when
         // calculating total payments.
 
-        Transaction::create([
+        $receipt = Transaction::create([
             'hospital_id' => $hospitalId,
             'branch_id' => $branchId,
             'receipt_no' => $receiptNo,
@@ -244,6 +247,10 @@ class MoneyReceiptController extends Controller
             'received_by' => Auth::id(),
             'created_at' => now(),
         ]);
+
+        if (in_array($request->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true)) {
+            return redirect()->route('money-receipt.print', $receipt->id);
+        }
 
         return redirect()->route('money-receipt.index')
             ->with('success', 'Money Receipt created successfully. Receipt No: ' . $receiptNo);
@@ -289,6 +296,8 @@ class MoneyReceiptController extends Controller
             'EXTRA PLATE CHARGES',
             'DISPOSABLE CHARGES',
             'Dialysis',
+            'REG.FEES',
+            'REG.FEES+OPD Doctor Consultation',
         ];
         $paymentModes = ['Cash', 'Cheque', 'Card', 'UPI', 'Online', 'Transfer to Bank Account', 'Other'];
 
@@ -304,7 +313,7 @@ class MoneyReceiptController extends Controller
 
         $request->validate([
             'payment_date' => 'required|date',
-            'receipt_type' => 'required|in:Current,Patient Due,Corporate Due,In Admissible,Booking,Refund,OPD Doctor Consultation,OPD Pathology,OPD Radiology,IPD Pathology,IPD Radiology,IPD Pharmacy,EXTRA BED CHARGES,EXTRA PLATE CHARGES,DISPOSABLE CHARGES,Dialysis',
+            'receipt_type' => 'required|in:Current,Patient Due,Corporate Due,In Admissible,Booking,Refund,OPD Doctor Consultation,OPD Pathology,OPD Radiology,IPD Pathology,IPD Radiology,IPD Pharmacy,EXTRA BED CHARGES,EXTRA PLATE CHARGES,DISPOSABLE CHARGES,Dialysis,REG.FEES,REG.FEES+OPD Doctor Consultation',
             'amount' => 'required|numeric|min:0.01',
             'discount' => 'nullable|numeric|min:0',
             'payment_mode' => 'required|string',
@@ -384,6 +393,10 @@ class MoneyReceiptController extends Controller
             'section' => $section,
         ]);
 
+        if (in_array($request->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true)) {
+            return redirect()->route('money-receipt.print', $receipt->id);
+        }
+
         return redirect()->route('money-receipt.index')
             ->with('success', 'Money Receipt updated successfully.');
     }
@@ -409,6 +422,7 @@ class MoneyReceiptController extends Controller
         $receipt = Transaction::with([
             'patient', 
             'ipd', 
+            'opd',
             'ipd.doctor',
             'ipd.duePatientPartyDoctor',
             'receiver'
@@ -418,12 +432,21 @@ class MoneyReceiptController extends Controller
 
         $hospital = Hospital::first();
 
-        $pdf = Pdf::loadView('admin.money-receipt.print', compact('receipt', 'hospital'));
+        $isRegistrationReceipt = in_array($receipt->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true);
+        $view = $isRegistrationReceipt
+            ? 'admin.money-receipt.registration-print'
+            : 'admin.money-receipt.print';
+
+        $pdf = Pdf::loadView($view, compact('receipt', 'hospital'));
         $pdf->setPaper('a4', 'portrait');
 
         $isRefund = strcasecmp($receipt->receipt_type ?? '', 'Refund') === 0;
         $baseName = $isRefund ? 'Refund_Receipt_' : 'Money_Receipt_';
         $fileName = $baseName . $receipt->receipt_no . '.pdf';
+
+        if ($isRegistrationReceipt) {
+            return $pdf->stream($fileName);
+        }
 
         return $pdf->download($fileName);
     }
