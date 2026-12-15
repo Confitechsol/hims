@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Models\IpdPrescription;
 use App\Models\IpdPrescriptionTest;
+use App\Models\OpdPrescription;
 use App\Models\Pathology;
 use App\Models\PathologyParameterDetail;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class PmsBridgeService
 {
@@ -209,19 +211,7 @@ class PmsBridgeService
 
             $data = $response->json();
 
-            // Optionally: persist PMS order number on prescription for later correlation
-            if (is_array($data) && isset($data['pms_order_no']) && \Illuminate\Support\Facades\Schema::hasColumn($prescription->getTable(), 'pms_order_no')) {
-                try {
-                    $prescription->pms_order_no = $data['pms_order_no'];
-                    $prescription->save();
-                } catch (\Throwable $persistEx) {
-                    Log::warning('PMS order created but failed to store pms_order_no', [
-                        'prescription_id' => $prescription->id ?? null,
-                        'pms_order_no' => $data['pms_order_no'],
-                        'error' => $persistEx->getMessage(),
-                    ]);
-                }
-            }
+            $this->persistPmsOrderNo($prescription, is_array($data) ? $data : null);
 
             return [
                 'success' => true,
@@ -239,6 +229,232 @@ class PmsBridgeService
                 'message' => $e->getMessage(),
                 'data' => null,
             ];
+        }
+    }
+
+    /**
+     * Send OPD pathology prescription tests to PMS as an order (same bridge endpoint as IPD).
+     *
+     * OPD stores pathology as CSV on opd_prescription.pathology_id.
+     * external_order_id = OPD-RX-{id} so edit/re-sync appends to the same PMS order.
+     *
+     * @param  list<int>|null  $onlyPathologyIds
+     * @return array{success: bool, message: string, data: mixed|null}
+     */
+    public function sendOpdPathologyOrder(OpdPrescription $prescription, ?array $onlyPathologyIds = null): array
+    {
+        try {
+            $opd = $prescription->opd()->with(['patient', 'doctor'])->first();
+            $prescription->loadMissing('prescribedBy');
+            if (! $opd || ! $opd->patient) {
+                return [
+                    'success' => false,
+                    'message' => 'OPD or patient not found for prescription '.$prescription->id,
+                    'data' => null,
+                ];
+            }
+
+            $pathologyTestIds = collect(preg_split('/\s*,\s*/', (string) ($prescription->pathology_id ?? '')) ?: [])
+                ->map(fn ($id) => (int) trim((string) $id))
+                ->filter(fn ($id) => $id > 0)
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($onlyPathologyIds !== null) {
+                $only = array_fill_keys(array_map('intval', $onlyPathologyIds), true);
+                $pathologyTestIds = array_values(array_filter(
+                    $pathologyTestIds,
+                    fn ($id) => isset($only[$id])
+                ));
+            }
+
+            if (empty($pathologyTestIds)) {
+                return [
+                    'success' => false,
+                    'message' => 'No pathology tests to send for OPD prescription '.$prescription->id,
+                    'data' => null,
+                ];
+            }
+
+            $testsPayload = $this->buildPathologyTestsPayload($pathologyTestIds);
+
+            $patient = $opd->patient;
+            $doctor = $prescription->prescribedBy ?: $opd->doctor;
+            $genderRaw = strtolower(trim((string) ($patient->gender ?? '')));
+            $gender = in_array($genderRaw, ['male', 'female', 'other'], true)
+                ? $genderRaw
+                : (in_array($genderRaw, ['m', 'man', 'boy'], true)
+                    ? 'male'
+                    : (in_array($genderRaw, ['f', 'woman', 'girl'], true) ? 'female' : null));
+
+            $payload = [
+                'external_system' => 'HIMS',
+                'external_patient_id' => (string) ($patient->id ?? ''),
+                'external_order_id' => 'OPD-RX-'.(string) $prescription->id,
+                'patient' => [
+                    'name' => $patient->patient_name ?? '',
+                    'gender' => $gender,
+                    'dob' => $patient->dob ?? null,
+                    'mobile' => $patient->mobileno ?? null,
+                    'address' => $patient->address ?? null,
+                ],
+                'encounter' => [
+                    // PMS accepts opd_visit_id; also send ipd_admission_id fallback for older PMS builds.
+                    'opd_visit_id' => $opd->opd_no ?? (string) $opd->id,
+                    'ipd_admission_id' => $opd->opd_no ?? (string) $opd->id,
+                    'ward' => null,
+                    'bed' => null,
+                ],
+                'doctor' => [
+                    'external_doctor_id' => $doctor ? (string) ($doctor->id ?? $doctor->doctor_id ?? '') : null,
+                    'name' => $doctor ? trim(($doctor->name ?? '').' '.($doctor->surname ?? '')) : null,
+                ],
+                'tests' => $testsPayload,
+            ];
+
+            $baseUrl = rtrim((string) config('services.pms.base_url', env('PMS_BASE_URL')), '/');
+            $token = config('services.pms.token', env('PMS_BRIDGE_TOKEN'));
+
+            if ($baseUrl === '') {
+                return [
+                    'success' => false,
+                    'message' => 'PMS_BASE_URL is not configured',
+                    'data' => null,
+                ];
+            }
+
+            // Same bridge endpoint as IPD; PMS distinguishes via OPD-RX- external_order_id.
+            $url = $baseUrl.'/api/bridge/hims/ipd-orders';
+
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(60)
+                ->post($url, $payload);
+
+            Log::info('PMS bridge OPD request sent', [
+                'url' => $url,
+                'prescription_id' => $prescription->id ?? null,
+                'external_order_id' => $payload['external_order_id'],
+                'external_patient_id' => $payload['external_patient_id'],
+                'tests' => $testsPayload,
+                'status' => $response->status(),
+            ]);
+
+            if (! $response->successful()) {
+                $body = $response->json();
+                Log::error('PMS bridge OPD error', [
+                    'status' => $response->status(),
+                    'body' => $response->body(),
+                    'tests_payload' => $testsPayload,
+                ]);
+
+                $msg = 'PMS returned HTTP '.$response->status();
+                if (is_array($body) && ! empty($body['message'])) {
+                    $msg .= ': '.$body['message'];
+                }
+                if (is_array($body) && ! empty($body['unmapped_tests'])) {
+                    $msg .= ' (unmapped: '.implode(', ', $body['unmapped_tests']).')';
+                }
+
+                return [
+                    'success' => false,
+                    'message' => $msg,
+                    'data' => $body,
+                ];
+            }
+
+            $data = $response->json();
+            $this->persistPmsOrderNo($prescription, is_array($data) ? $data : null);
+
+            return [
+                'success' => true,
+                'message' => 'PMS order created',
+                'data' => $data,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Error sending OPD pathology order to PMS', [
+                'prescription_id' => $prescription->id ?? null,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => $e->getMessage(),
+                'data' => null,
+            ];
+        }
+    }
+
+    /**
+     * @param  list<int>  $pathologyTestIds
+     * @return list<array<string, mixed>>
+     */
+    protected function buildPathologyTestsPayload(array $pathologyTestIds): array
+    {
+        $pathologyMap = Pathology::whereIn('id', $pathologyTestIds)
+            ->get(['id', 'test_name', 'short_name'])
+            ->keyBy('id');
+
+        $parameterDetailsByPathology = PathologyParameterDetail::with(['parameter.unitRelation'])
+            ->whereIn('pathology_id', $pathologyTestIds)
+            ->get()
+            ->groupBy('pathology_id');
+
+        return collect($pathologyTestIds)->map(function ($testId) use ($pathologyMap, $parameterDetailsByPathology) {
+            $pathology = $pathologyMap->get((int) $testId);
+            $parameterRows = collect();
+            if (isset($parameterDetailsByPathology[(int) $testId])) {
+                $parameterRows = collect($parameterDetailsByPathology[(int) $testId])->map(function ($detail) {
+                    $parameter = $detail->parameter;
+
+                    return [
+                        'parameter_name' => $parameter->parameter_name ?? null,
+                        'reference_interval' => $parameter->reference_range ?? null,
+                        'unit' => $parameter->unitRelation->unit_name ?? null,
+                    ];
+                })->filter(function ($row) {
+                    return ! empty($row['parameter_name']) || ! empty($row['reference_interval']) || ! empty($row['unit']);
+                })->values();
+            }
+
+            $referenceIntervals = $parameterRows->pluck('reference_interval')->filter()->unique()->values()->all();
+            $units = $parameterRows->pluck('unit')->filter()->unique()->values()->all();
+
+            return [
+                'external_test_id' => (string) $testId,
+                'external_test_name' => $pathology->test_name ?? ('HIMS test '.$testId),
+                'external_test_short_name' => $pathology->short_name ?? null,
+                'reference_interval' => ! empty($referenceIntervals) ? implode(', ', $referenceIntervals) : null,
+                'unit' => ! empty($units) ? implode(', ', $units) : null,
+                'parameters' => $parameterRows->all(),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @param  IpdPrescription|OpdPrescription  $prescription
+     * @param  array<string, mixed>|null  $data
+     */
+    protected function persistPmsOrderNo($prescription, ?array $data): void
+    {
+        if (! is_array($data) || empty($data['pms_order_no'])) {
+            return;
+        }
+        if (! Schema::hasColumn($prescription->getTable(), 'pms_order_no')) {
+            return;
+        }
+
+        try {
+            $prescription->pms_order_no = $data['pms_order_no'];
+            $prescription->save();
+        } catch (\Throwable $persistEx) {
+            Log::warning('PMS order created but failed to store pms_order_no', [
+                'prescription_id' => $prescription->id ?? null,
+                'table' => $prescription->getTable(),
+                'pms_order_no' => $data['pms_order_no'],
+                'error' => $persistEx->getMessage(),
+            ]);
         }
     }
 

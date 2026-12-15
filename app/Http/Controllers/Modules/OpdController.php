@@ -42,6 +42,7 @@ use App\Models\DoseDuration;
 use Illuminate\Support\Facades\Log;
 use App\Models\Finding;
 use App\Models\FindingCategory;
+use App\Services\PmsBridgeService;
 use Illuminate\Support\Facades\Storage;
 
 
@@ -676,7 +677,21 @@ class OpdController extends Controller
             'reason' => $request->input('audit_reason'),
         ]);
 
-        return redirect()->back()->with('success', 'Prescription created successfully.');
+        // Sync pathology to PMS (same pattern as IPD). Do not fail the Rx save if PMS is down.
+        $flash = 'Prescription created successfully.';
+        if (! empty($pathology_ids)) {
+            $pmsSync = $this->syncOpdPathologyToPms($prescription->fresh());
+            if (! empty($pmsSync['success'])) {
+                $orderNo = $pmsSync['data']['pms_order_no'] ?? null;
+                $flash .= $orderNo
+                    ? ' Pathology synced to PMS (order '.$orderNo.').'
+                    : ' Pathology synced to PMS.';
+            } else {
+                $flash .= ' Pathology PMS sync pending: '.($pmsSync['message'] ?? 'unknown error');
+            }
+        }
+
+        return redirect()->back()->with('success', $flash);
     }
 
     public function createOpdMedication(Request $request)
@@ -1043,10 +1058,96 @@ class OpdController extends Controller
             ],
         ]);
 
+        // Re-sync all pathology on this Rx to PMS (idempotent via OPD-RX-{id}).
+        $flash = 'Prescription updated successfully.';
+        $hasPathology = trim((string) ($prescription->pathology_id ?? '')) !== '';
+        if ($hasPathology || ! empty($pathology_ids)) {
+            $pmsSync = $this->syncOpdPathologyToPms($prescription->fresh());
+            if (! empty($pmsSync['success'])) {
+                $orderNo = $pmsSync['data']['pms_order_no'] ?? null;
+                $flash .= $orderNo
+                    ? ' Pathology synced to PMS (order '.$orderNo.').'
+                    : ' Pathology synced to PMS.';
+            } elseif (empty($pmsSync['skipped']) && $hasPathology) {
+                $flash .= ' Pathology PMS sync pending: '.($pmsSync['message'] ?? 'unknown error');
+            }
+        }
+
         return redirect()
             ->route('opd.show', ['id' => $prescription->opd_id, 'tab' => 'prescription'])
-            ->with('success', 'Prescription updated successfully.');
+            ->with('success', $flash);
     }
+
+    /**
+     * Manual / recovery sync: push OPD prescription pathology to PMS.
+     */
+    public function syncPrescriptionToPms($id): \Illuminate\Http\JsonResponse
+    {
+        $prescription = OpdPrescription::findOrFail($id);
+        $result = $this->syncOpdPathologyToPms($prescription->fresh());
+
+        return response()->json([
+            'success' => (bool) ($result['success'] ?? false),
+            'prescription_id' => $prescription->id,
+            'prescription_number' => $prescription->prescription_number,
+            'pms_sync' => $result,
+        ], ! empty($result['success']) ? 200 : 422);
+    }
+
+    /**
+     * @param  list<int>|null  $onlyPathologyIds
+     * @return array{success: bool, message: string, data?: mixed, skipped?: bool}
+     */
+    private function syncOpdPathologyToPms(OpdPrescription $prescription, ?array $onlyPathologyIds = null): array
+    {
+        $pmsBaseUrl = config('services.pms.base_url');
+        if (! $pmsBaseUrl) {
+            Log::warning('OPD PMS sync skipped: services.pms.base_url is empty', [
+                'prescription_id' => $prescription->id ?? null,
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'PMS_BASE_URL is not configured on HIMS',
+                'skipped' => true,
+            ];
+        }
+
+        try {
+            $pmsResult = app(PmsBridgeService::class)->sendOpdPathologyOrder($prescription, $onlyPathologyIds);
+            if (! empty($pmsResult['success'])) {
+                Log::info('OPD pathology order synced to PMS', [
+                    'prescription_id' => $prescription->id ?? null,
+                    'only_pathology_ids' => $onlyPathologyIds,
+                    'message' => $pmsResult['message'] ?? null,
+                    'pms_order_no' => $pmsResult['data']['pms_order_no'] ?? null,
+                ]);
+            } else {
+                Log::warning('OPD pathology PMS sync failed', [
+                    'prescription_id' => $prescription->id ?? null,
+                    'only_pathology_ids' => $onlyPathologyIds,
+                    'message' => $pmsResult['message'] ?? null,
+                    'data' => $pmsResult['data'] ?? null,
+                ]);
+            }
+
+            return [
+                'success' => (bool) ($pmsResult['success'] ?? false),
+                'message' => (string) ($pmsResult['message'] ?? 'Unknown PMS sync result'),
+                'data' => $pmsResult['data'] ?? null,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Error sending OPD pathology order to PMS: '.$e->getMessage(), [
+                'prescription_id' => $prescription->id ?? null,
+            ]);
+
+            return [
+                'success' => false,
+                'message' => $e->getMessage(),
+            ];
+        }
+    }
+
     public function printPrescription(){
         return "Under Development";
     }

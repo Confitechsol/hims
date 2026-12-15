@@ -29,7 +29,8 @@ class OpdPrescription extends Model
         'date',
         'notification_to',
         'attachment',
-        'attachment_name'
+        'attachment_name',
+        'pms_order_no',
     ];
 
     // Casts for automatic data conversion

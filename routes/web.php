@@ -1267,6 +1267,7 @@ Route::get('/opd/prescription/{id}', [OpdController::class, 'showPrescription'])
 Route::get('/opd/prescription/{id}/edit', [OpdController::class, 'editPrescription'])->name('opd.prescription.edit');
 Route::get('/opd/prescription/{id}/print', [OpdController::class, 'printPrescription'])->name('opd.prescription.print');
 Route::put('/opd/prescription/{id}', [OpdController::class, 'updatePrescription'])->name('opd.prescription.update');
+Route::post('/opd/prescription/{id}/sync-pms', [OpdController::class, 'syncPrescriptionToPms'])->name('opd.prescription.syncPms');
 Route::delete('/opd/prescription/{id}', [OpdController::class, 'deletePrescription'])->name('opd.prescription.delete');
 
 Route::prefix('medicines')->group(function () {
