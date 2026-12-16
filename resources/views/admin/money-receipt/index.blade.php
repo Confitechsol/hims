@@ -93,17 +93,28 @@
                         </thead>
                         <tbody>
                             @forelse($receipts as $receipt)
+                                @php
+                                    $amt = $receipt->receipt_amount_total ?? $receipt->amount ?? 0;
+                                    $disc = $receipt->receipt_discount_total ?? $receipt->discount ?? 0;
+                                    $final = $receipt->receipt_final_total ?? max(0, (float)$amt - (float)$disc - (float)($receipt->receipt_tds_total ?? $receipt->tds ?? 0));
+                                    $lineCount = (int) ($receipt->receipt_line_count ?? 1);
+                                @endphp
                                 <tr>
-                                    <td><strong>{{ $receipt->receipt_no }}</strong></td>
+                                    <td>
+                                        <strong>{{ $receipt->receipt_no }}</strong>
+                                        @if($lineCount > 1)
+                                            <span class="badge bg-secondary ms-1" title="Linked bill lines">{{ $lineCount }} bills</span>
+                                        @endif
+                                    </td>
                                     <td>{{ $receipt->payment_date ? \Carbon\Carbon::parse($receipt->payment_date)->format('d/m/Y') : '-' }}</td>
                                     <td>
                                         <span class="badge bg-info">{{ $receipt->receipt_type ?? '-' }}</span>
                                     </td>
                                     <td>{{ $receipt->patient->patient_name ?? '-' }}</td>
                                     <td>{{ $receipt->final_bill_no ?? '-' }}</td>
-                                    <td><strong>₹ {{ number_format($receipt->amount ?? 0, 2) }}</strong></td>
-                                    <td>₹ {{ number_format($receipt->discount ?? 0, 2) }}</td>
-                                    <td><strong>₹ {{ number_format(max(0, (float)($receipt->amount ?? 0) - (float)($receipt->discount ?? 0) - (float)($receipt->tds ?? 0)), 2) }}</strong></td>
+                                    <td><strong>₹ {{ number_format($amt, 2) }}</strong></td>
+                                    <td>₹ {{ number_format($disc, 2) }}</td>
+                                    <td><strong>₹ {{ number_format($final, 2) }}</strong></td>
                                     <td>{{ $receipt->payment_mode ?? '-' }}</td>
                                     <td>{{ $receipt->receiver->username ?? '-' }}</td>
                                     <td>
@@ -121,7 +132,7 @@
                                                 <i class="ti ti-printer"></i>
                                             </a>
                                             <form method="POST" action="{{ route('money-receipt.destroy', $receipt->id) }}" 
-                                                onsubmit="return confirm('Are you sure you want to delete this receipt?');" class="d-inline">
+                                                onsubmit="return confirm('Delete receipt {{ $receipt->receipt_no }}{{ $lineCount > 1 ? ' and all '.$lineCount.' linked bill lines' : '' }}?');" class="d-inline">
                                                 @csrf
                                                 @method('DELETE')
                                                 <button type="submit" class="btn btn-sm btn-danger" title="Delete">

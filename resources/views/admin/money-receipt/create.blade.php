@@ -152,6 +152,42 @@
                         </div>
                     </div>
 
+                    <!-- Selectable Pathology / Radiology / IPD bills -->
+                    <div class="card mb-3" id="selectableBillsCard" style="display: none;">
+                        <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                            <h6 class="mb-0"><i class="fas fa-list-check me-2"></i>Select Bills (Pathology / Radiology / IPD)</h6>
+                            <div class="form-check mb-0">
+                                <input class="form-check-input" type="checkbox" id="select_all_bills">
+                                <label class="form-check-label" for="select_all_bills">Select all with balance</label>
+                            </div>
+                        </div>
+                        <div class="card-body p-0">
+                            <div id="selectableBillsEmpty" class="p-3 text-muted small">Select an IPD/OPD patient to load bills.</div>
+                            <div class="table-responsive" id="selectableBillsTableWrap" style="display: none; max-height: 320px; overflow-y: auto;">
+                                <table class="table table-sm table-hover mb-0 align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width: 40px;"></th>
+                                            <th>Type</th>
+                                            <th>Bill No.</th>
+                                            <th>Date</th>
+                                            <th>Prescription / Visit</th>
+                                            <th>Description</th>
+                                            <th class="text-end">Net</th>
+                                            <th class="text-end">Paid</th>
+                                            <th class="text-end">Balance</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="selectableBillsBody"></tbody>
+                                </table>
+                            </div>
+                            <div class="px-3 py-2 border-top small text-muted d-flex justify-content-between">
+                                <span id="selectableBillsSummary">No bills selected</span>
+                                <span>Amount will auto-fill from selected balances (editable).</span>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Payment Detail Section -->
                     <div class="card mb-3">
                         <div class="card-header bg-light">
@@ -656,6 +692,7 @@ document.addEventListener('DOMContentLoaded', function() {
                                     document.getElementById('doctorChargesCard').style.display = 'none';
                                 }
                                 updateCasePrescriptionNo();
+                                loadSelectableBills();
                             } else if (data.final_bill_no) {
                                 finalBillNoInput.value = data.final_bill_no;
                                 if (data.bill_type === 'IPD' && data.bill_id) {
@@ -676,10 +713,12 @@ document.addEventListener('DOMContentLoaded', function() {
                                     document.getElementById('doctorChargesCard').style.display = 'none';
                                 }
                                 updateCasePrescriptionNo();
+                                loadSelectableBills();
                             } else {
                                 finalBillNoInput.value = '';
                                 document.getElementById('doctorChargesCard').style.display = 'none';
                                 updateCasePrescriptionNo();
+                                loadSelectableBills();
                             }
                         })
                         .catch(err => {
@@ -688,8 +727,179 @@ document.addEventListener('DOMContentLoaded', function() {
                                 finalBillNoInput.value = '';
                             }
                             document.getElementById('doctorChargesCard').style.display = 'none';
+                            loadSelectableBills();
                         });
                 }
+            }
+        });
+    }
+
+    // ---- Selectable bills (Pathology / Radiology / IPD charges) ----
+    const selectableBillsCard = document.getElementById('selectableBillsCard');
+    const selectableBillsBody = document.getElementById('selectableBillsBody');
+    const selectableBillsEmpty = document.getElementById('selectableBillsEmpty');
+    const selectableBillsTableWrap = document.getElementById('selectableBillsTableWrap');
+    const selectableBillsSummary = document.getElementById('selectableBillsSummary');
+    const selectAllBills = document.getElementById('select_all_bills');
+    let selectableBillsCache = [];
+    let amountLockedFromBills = false;
+
+    function moneyFmt(n) {
+        return '₹ ' + (parseFloat(n) || 0).toFixed(2);
+    }
+
+    function billTypeLabel(type) {
+        if (type === 'pathology') return 'Pathology';
+        if (type === 'radiology') return 'Radiology';
+        if (type === 'ipd_charge') return 'IPD Charge';
+        return type || '';
+    }
+
+    function billTypeBadgeClass(type) {
+        if (type === 'pathology') return 'bg-primary';
+        if (type === 'radiology') return 'bg-info text-dark';
+        if (type === 'ipd_charge') return 'bg-secondary';
+        return 'bg-light text-dark';
+    }
+
+    function isRefundReceipt() {
+        return receiptTypeSelect && receiptTypeSelect.value === 'Refund';
+    }
+
+    function selectableAmountForRow(bill) {
+        if (isRefundReceipt()) {
+            // Refund only against amount already receipted for this bill.
+            return parseFloat(bill.paid_amount) || 0;
+        }
+        // Pay only remaining balance.
+        return parseFloat(bill.balance) || 0;
+    }
+
+    function updateSelectedBillsAmount() {
+        if (!selectableBillsBody || !amountInput) return;
+        const checked = selectableBillsBody.querySelectorAll('input.bill-select-cb:checked');
+        let total = 0;
+        checked.forEach(function(cb) {
+            total += parseFloat(cb.getAttribute('data-amount')) || 0;
+        });
+        if (selectableBillsSummary) {
+            selectableBillsSummary.textContent = checked.length
+                ? (checked.length + ' bill(s) selected · ' + moneyFmt(total))
+                : 'No bills selected';
+        }
+        if (checked.length > 0) {
+            amountInput.value = total.toFixed(2);
+            amountLockedFromBills = true;
+            if (typeof updateFinalAmountDisplay === 'function') {
+                updateFinalAmountDisplay();
+            } else {
+                const discount = parseFloat(discountInput?.value) || 0;
+                const tds = parseFloat(tdsInput?.value) || 0;
+                if (finalAmountDisplay) {
+                    finalAmountDisplay.value = Math.max(0, total - discount - tds).toFixed(2);
+                }
+            }
+        } else if (amountLockedFromBills) {
+            amountLockedFromBills = false;
+        }
+    }
+
+    function renderSelectableBills(bills) {
+        selectableBillsCache = Array.isArray(bills) ? bills : [];
+        if (!selectableBillsCard) return;
+
+        selectableBillsCard.style.display = 'block';
+        if (selectAllBills) selectAllBills.checked = false;
+
+        if (!selectableBillsCache.length) {
+            if (selectableBillsEmpty) {
+                selectableBillsEmpty.style.display = 'block';
+                selectableBillsEmpty.textContent = 'No pathology / radiology / IPD charge bills found for this visit.';
+            }
+            if (selectableBillsTableWrap) selectableBillsTableWrap.style.display = 'none';
+            if (selectableBillsBody) selectableBillsBody.innerHTML = '';
+            updateSelectedBillsAmount();
+            return;
+        }
+
+        if (selectableBillsEmpty) selectableBillsEmpty.style.display = 'none';
+        if (selectableBillsTableWrap) selectableBillsTableWrap.style.display = 'block';
+
+        const refund = isRefundReceipt();
+        selectableBillsBody.innerHTML = selectableBillsCache.map(function(bill) {
+            const amt = selectableAmountForRow(bill);
+            const disabled = amt <= 0 ? 'disabled' : '';
+            const tip = amt <= 0
+                ? (refund ? 'Nothing to refund on this bill' : 'Already fully paid')
+                : '';
+            return '<tr title="' + tip + '">' +
+                '<td><input type="checkbox" class="form-check-input bill-select-cb" name="selected_bill_keys[]" value="' +
+                    bill.key + '" data-amount="' + amt.toFixed(2) + '" ' + disabled + '></td>' +
+                '<td><span class="badge ' + billTypeBadgeClass(bill.type) + '">' + billTypeLabel(bill.type) + '</span></td>' +
+                '<td>' + (bill.bill_no || '') + '</td>' +
+                '<td>' + (bill.date || '') + '</td>' +
+                '<td>' + (bill.prescription_no || '—') + '</td>' +
+                '<td style="max-width:260px;white-space:normal;">' + (bill.description || '') + '</td>' +
+                '<td class="text-end">' + moneyFmt(bill.net_amount) + '</td>' +
+                '<td class="text-end">' + moneyFmt(bill.paid_amount) + '</td>' +
+                '<td class="text-end fw-semibold">' + moneyFmt(bill.balance) + '</td>' +
+                '</tr>';
+        }).join('');
+
+        selectableBillsBody.querySelectorAll('input.bill-select-cb').forEach(function(cb) {
+            cb.addEventListener('change', updateSelectedBillsAmount);
+        });
+        updateSelectedBillsAmount();
+    }
+
+    function loadSelectableBills() {
+        const patientId = patientIdInput ? patientIdInput.value : '';
+        const ipdId = ipdIdInput ? ipdIdInput.value : '';
+        const opdId = opdIdInput ? opdIdInput.value : '';
+        if (!patientId && !ipdId && !opdId) {
+            if (selectableBillsCard) selectableBillsCard.style.display = 'none';
+            return;
+        }
+        if (selectableBillsCard) selectableBillsCard.style.display = 'block';
+        if (selectableBillsEmpty) {
+            selectableBillsEmpty.style.display = 'block';
+            selectableBillsEmpty.textContent = 'Loading bills…';
+        }
+        if (selectableBillsTableWrap) selectableBillsTableWrap.style.display = 'none';
+
+        const params = new URLSearchParams();
+        if (patientId) params.set('patient_id', patientId);
+        if (ipdId) params.set('ipd_id', ipdId);
+        if (opdId) params.set('opd_id', opdId);
+
+        fetch('{{ route("money-receipt.api.selectable-bills") }}?' + params.toString())
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                renderSelectableBills(data.data || []);
+            })
+            .catch(function(err) {
+                console.error('Selectable bills error', err);
+                if (selectableBillsEmpty) {
+                    selectableBillsEmpty.style.display = 'block';
+                    selectableBillsEmpty.textContent = 'Unable to load bills.';
+                }
+            });
+    }
+
+    if (selectAllBills) {
+        selectAllBills.addEventListener('change', function() {
+            const on = selectAllBills.checked;
+            selectableBillsBody.querySelectorAll('input.bill-select-cb:not(:disabled)').forEach(function(cb) {
+                cb.checked = on;
+            });
+            updateSelectedBillsAmount();
+        });
+    }
+
+    if (receiptTypeSelect) {
+        receiptTypeSelect.addEventListener('change', function() {
+            if (selectableBillsCache.length) {
+                renderSelectableBills(selectableBillsCache);
             }
         });
     }

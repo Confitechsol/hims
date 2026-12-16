@@ -28,6 +28,7 @@ class Transaction extends Model
         'pharmacy_bill_basic_id',
         'pathology_billing_id',
         'radiology_billing_id',
+        'ipd_charge_id',
         'blood_donor_cycle_id',
         'blood_issue_id',
         'ambulance_call_id',
@@ -175,5 +176,40 @@ class Transaction extends Model
         }
         
         return $prefix . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * All payment lines that share this receipt number (multi-bill receipts).
+     */
+    public static function linesForReceiptNo(?string $receiptNo)
+    {
+        if ($receiptNo === null || trim($receiptNo) === '') {
+            return static::query()->whereRaw('1 = 0');
+        }
+
+        return static::query()
+            ->whereNotNull('receipt_no')
+            ->where('receipt_no', $receiptNo)
+            ->where('type', 'payment')
+            ->orderBy('id');
+    }
+
+    /**
+     * @return array{amount: float, discount: float, tds: float, final: float, line_count: int}
+     */
+    public static function totalsForReceiptNo(?string $receiptNo): array
+    {
+        $rows = static::linesForReceiptNo($receiptNo)->get(['amount', 'discount', 'tds']);
+        $amount = round((float) $rows->sum(fn ($r) => (float) $r->amount), 2);
+        $discount = round((float) $rows->sum(fn ($r) => (float) $r->discount), 2);
+        $tds = round((float) $rows->sum(fn ($r) => (float) $r->tds), 2);
+
+        return [
+            'amount' => $amount,
+            'discount' => $discount,
+            'tds' => $tds,
+            'final' => max(0, round($amount - $discount - $tds, 2)),
+            'line_count' => $rows->count(),
+        ];
     }
 }

@@ -697,6 +697,7 @@ Route::get('/api/money-receipt/patient-final-bill', [App\Http\Controllers\MoneyR
 Route::get('/api/money-receipt/ipd-details/{id}', [App\Http\Controllers\MoneyReceiptController::class, 'getIpdDetails'])->name('money-receipt.api.ipd-details');
 Route::get('/api/money-receipt/next-receipt-no', [App\Http\Controllers\MoneyReceiptController::class, 'getNextReceiptNo'])->name('money-receipt.api.next-receipt-no');
 Route::get('/api/money-receipt/case-prescription-no', [App\Http\Controllers\MoneyReceiptController::class, 'getCasePrescriptionNo'])->name('money-receipt.api.case-prescription-no');
+Route::get('/api/money-receipt/selectable-bills', [App\Http\Controllers\MoneyReceiptController::class, 'getSelectableBills'])->name('money-receipt.api.selectable-bills');
 Route::get('/getNurses', [IpdController::class, 'getNurses'])->name('getNurses');
 Route::get('/getIpdById/{id}', [IpdController::class, 'getIpdById'])->name('getIpdById');
 Route::get('/getIpdMedicineById/{id}', [IpdController::class, 'getIpdMedicineById'])->name('getIpdMedicineById');

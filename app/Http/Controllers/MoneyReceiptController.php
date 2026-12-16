@@ -10,9 +10,11 @@ use App\Models\IpdPrescription;
 use App\Models\Patient;
 use App\Models\Hospital;
 use App\Models\User;
+use App\Services\MoneyReceiptBillService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 
@@ -28,8 +30,15 @@ class MoneyReceiptController extends Controller
             $perPage = 25;
         }
 
-        $query = Transaction::with(['patient', 'ipd', 'receiver'])
+        // One list row per receipt_no (multi-bill lines share a number).
+        $representativeIds = Transaction::query()
             ->whereNotNull('receipt_no')
+            ->where('type', 'payment')
+            ->selectRaw('MIN(id) as id')
+            ->groupBy('receipt_no');
+
+        $query = Transaction::with(['patient', 'ipd', 'receiver'])
+            ->whereIn('id', $representativeIds)
             ->orderBy('payment_date', 'desc')
             ->orderBy('receipt_no', 'desc');
 
@@ -62,6 +71,18 @@ class MoneyReceiptController extends Controller
         }
 
         $receipts = $query->paginate($perPage);
+
+        // Attach summed totals across sibling lines for display.
+        $receipts->getCollection()->transform(function (Transaction $receipt) {
+            $totals = Transaction::totalsForReceiptNo($receipt->receipt_no);
+            $receipt->setAttribute('receipt_amount_total', $totals['amount']);
+            $receipt->setAttribute('receipt_discount_total', $totals['discount']);
+            $receipt->setAttribute('receipt_tds_total', $totals['tds']);
+            $receipt->setAttribute('receipt_final_total', $totals['final']);
+            $receipt->setAttribute('receipt_line_count', $totals['line_count']);
+
+            return $receipt;
+        });
 
         $receiptTypes = [
             'Current',
@@ -132,7 +153,10 @@ class MoneyReceiptController extends Controller
             'payment_mode' => 'required|string',
             'patient_id' => 'nullable|integer|exists:patients,id',
             'ipd_id' => 'nullable|integer|exists:ipd_details,id',
+            'opd_id' => 'nullable|integer|exists:opd_details,id',
             'final_bill_no' => 'nullable|string',
+            'selected_bill_keys' => 'nullable|array',
+            'selected_bill_keys.*' => 'string',
         ]);
 
         // Generate receipt number based on payment date (financial year)
@@ -163,11 +187,16 @@ class MoneyReceiptController extends Controller
             }
         }
 
-        // For receipt types that must be linked to a final bill/IPD, enforce linkage
-        if (in_array($request->receipt_type, ['Patient Due', 'Refund'], true) && !$ipd) {
+        // Patient Due stays IPD-linked (existing behaviour). Refund allows IPD or OPD.
+        if ($request->receipt_type === 'Patient Due' && ! $ipd) {
             return redirect()->back()
                 ->withInput()
-                ->withErrors(['final_bill_no' => 'For Receipt Type "' . $request->receipt_type . '", an IPD / Final Bill must be selected.']);
+                ->withErrors(['final_bill_no' => 'For Receipt Type "Patient Due", an IPD / Final Bill must be selected.']);
+        }
+        if ($request->receipt_type === 'Refund' && ! $ipd && ! $opd) {
+            return redirect()->back()
+                ->withInput()
+                ->withErrors(['final_bill_no' => 'For Receipt Type "Refund", an IPD or OPD record must be selected.']);
         }
 
         // For OPD receipt types, require OPD linkage
@@ -203,22 +232,35 @@ class MoneyReceiptController extends Controller
             $patientId = $opd->patient_id;
         }
 
-        // Determine section based on receipt type.
-        // Refund / Patient Due linked to IPD must stay on section=ipd so final bill
-        // preview and report Payment Details include them.
-        $section = 'money_receipt';
-        if ($ipd || $isIpdReceiptType || in_array($request->receipt_type, ['Refund', 'Patient Due'], true)) {
-            $section = 'ipd';
-        } elseif ($opd || $isOpdReceiptType) {
-            $section = 'opd';
+        // Section: IPD linkage / Patient Due / IPD-typed receipts → ipd.
+        // OPD Refund (and other OPD receipts) → opd — do not force Refund onto ipd.
+        $section = $this->resolveReceiptSection(
+            $request->receipt_type,
+            $ipd,
+            $opd,
+            $isIpdReceiptType,
+            $isOpdReceiptType
+        );
+
+        $selectedKeys = array_values(array_filter((array) $request->input('selected_bill_keys', [])));
+        $isRefund = strcasecmp((string) $request->receipt_type, 'Refund') === 0;
+        $selectedBills = [];
+        if (! empty($selectedKeys)) {
+            $selectedBills = app(MoneyReceiptBillService::class)->resolveSelectedKeys(
+                $selectedKeys,
+                $patientId ? (int) $patientId : null,
+                $ipd?->id,
+                $opd?->id,
+                $isRefund
+            );
+            if (empty($selectedBills)) {
+                return redirect()->back()
+                    ->withInput()
+                    ->withErrors(['selected_bill_keys' => 'Selected bills are invalid or have no payable/refundable balance.']);
+            }
         }
 
-        // For Refund receipts we want this transaction to reduce the net payments.
-        // We keep amount stored as positive for reporting, and indicate the nature
-        // via receipt_type; IpdBillingController now subtracts Refund amounts when
-        // calculating total payments.
-
-        $receipt = Transaction::create([
+        $basePayload = [
             'hospital_id' => $hospitalId,
             'branch_id' => $branchId,
             'receipt_no' => $receiptNo,
@@ -226,19 +268,15 @@ class MoneyReceiptController extends Controller
             'slip_no' => $request->slip_no ?? null,
             'booking_no' => $request->booking_no ?? null,
             'final_bill_no' => $finalBillNo,
-            'tds' => (float) ($request->tds ?? 0),
             'paid_by' => $request->paid_by ?? null,
             'narration' => $request->narration ?? null,
             'remarks' => $request->remarks ?? null,
             'bank_name' => $request->bank_name ?? null,
             'payment_date' => $request->payment_date ?? now(),
-            'amount' => $request->amount,
-            'discount' => (float) ($request->discount ?? 0),
             'payment_mode' => $request->payment_mode,
             'cheque_no' => $request->cheque_no ?? null,
             'cheque_date' => $request->cheque_date ?? null,
             'payment_reference' => $request->payment_reference ?? null,
-            'note' => $request->note ?? null,
             'patient_id' => $patientId,
             'ipd_id' => $ipd ? $ipd->id : null,
             'opd_id' => $opd ? $opd->id : null,
@@ -246,14 +284,107 @@ class MoneyReceiptController extends Controller
             'section' => $section,
             'received_by' => Auth::id(),
             'created_at' => now(),
-        ]);
+        ];
+
+        // For Refund receipts we keep amount positive; IpdBillingController subtracts Refunds.
+
+        $receipt = null;
+        if (! empty($selectedBills)) {
+            $headerDiscount = (float) ($request->discount ?? 0);
+            $headerTds = (float) ($request->tds ?? 0);
+            $headerNote = trim((string) ($request->note ?? ''));
+
+            DB::transaction(function () use (
+                &$receipt,
+                $selectedBills,
+                $basePayload,
+                $headerDiscount,
+                $headerTds,
+                $headerNote,
+                $request
+            ) {
+                $billSum = round(collect($selectedBills)->sum('amount'), 2);
+                $formAmount = round((float) $request->amount, 2);
+                // If user edited total, scale line amounts proportionally to match form amount.
+                $scale = ($billSum > 0 && abs($formAmount - $billSum) > 0.009)
+                    ? ($formAmount / $billSum)
+                    : 1.0;
+
+                foreach ($selectedBills as $index => $bill) {
+                    $lineAmount = round(((float) $bill['amount']) * $scale, 2);
+                    if ($lineAmount <= 0) {
+                        continue;
+                    }
+
+                    $payload = $basePayload;
+                    $payload['amount'] = $lineAmount;
+                    $payload['discount'] = $index === 0 ? $headerDiscount : 0;
+                    $payload['tds'] = $index === 0 ? $headerTds : 0;
+                    $payload['pathology_billing_id'] = null;
+                    $payload['radiology_billing_id'] = null;
+                    $payload['bill_id'] = null;
+                    $payload['case_reference_id'] = $bill['case_reference_id'] ?? null;
+
+                    $noteParts = [];
+                    if ($headerNote !== '') {
+                        $noteParts[] = $headerNote;
+                    }
+                    $noteParts[] = 'Bill: '.$bill['label'];
+
+                    if ($bill['type'] === 'pathology') {
+                        $payload['pathology_billing_id'] = $bill['id'];
+                        if (in_array($request->receipt_type, ['Current', 'Booking'], true)) {
+                            $payload['receipt_type'] = $bill['receipt_type_hint'];
+                        }
+                    } elseif ($bill['type'] === 'radiology') {
+                        $payload['radiology_billing_id'] = $bill['id'];
+                        if (in_array($request->receipt_type, ['Current', 'Booking'], true)) {
+                            $payload['receipt_type'] = $bill['receipt_type_hint'];
+                        }
+                    } elseif ($bill['type'] === 'ipd_charge') {
+                        if (Schema::hasColumn('transactions', 'ipd_charge_id')) {
+                            $payload['ipd_charge_id'] = $bill['id'];
+                        } else {
+                            $payload['bill_id'] = $bill['id'];
+                            $noteParts[] = '[ipd_charge:'.$bill['id'].']';
+                        }
+                    }
+
+                    $payload['note'] = implode(' | ', $noteParts);
+                    $created = Transaction::create($payload);
+                    $this->linkBillTransactionId($bill['type'], (int) $bill['id'], (int) $created->id);
+                    if ($receipt === null) {
+                        $receipt = $created;
+                    }
+                }
+            });
+        } else {
+            $receipt = Transaction::create(array_merge($basePayload, [
+                'tds' => (float) ($request->tds ?? 0),
+                'amount' => $request->amount,
+                'discount' => (float) ($request->discount ?? 0),
+                'note' => $request->note ?? null,
+            ]));
+        }
+
+        if (! $receipt) {
+            return redirect()->back()
+                ->withInput()
+                ->withErrors(['amount' => 'Unable to create receipt from the selected bills.']);
+        }
 
         if (in_array($request->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true)) {
             return redirect()->route('money-receipt.print', $receipt->id);
         }
 
+        $billCount = count($selectedBills);
+        $msg = 'Money Receipt created successfully. Receipt No: '.$receiptNo;
+        if ($billCount > 0) {
+            $msg .= ' ('.$billCount.' bill line'.($billCount > 1 ? 's' : '').')';
+        }
+
         return redirect()->route('money-receipt.index')
-            ->with('success', 'Money Receipt created successfully. Receipt No: ' . $receiptNo);
+            ->with('success', $msg);
     }
 
     /**
@@ -265,9 +396,13 @@ class MoneyReceiptController extends Controller
             ->whereNotNull('receipt_no')
             ->findOrFail($id);
 
+        $receiptLines = Transaction::linesForReceiptNo($receipt->receipt_no)
+            ->with(['pathologyBilling', 'radiologyBilling'])
+            ->get();
+        $receiptTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
         $hospital = Hospital::first();
 
-        return view('admin.money-receipt.show', compact('receipt', 'hospital'));
+        return view('admin.money-receipt.show', compact('receipt', 'hospital', 'receiptLines', 'receiptTotals'));
     }
 
     /**
@@ -278,6 +413,9 @@ class MoneyReceiptController extends Controller
         $receipt = Transaction::with(['patient', 'ipd', 'opd'])
             ->whereNotNull('receipt_no')
             ->findOrFail($id);
+
+        $receiptLines = Transaction::linesForReceiptNo($receipt->receipt_no)->get();
+        $receiptTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
 
         $receiptTypes = [
             'Current',
@@ -301,7 +439,7 @@ class MoneyReceiptController extends Controller
         ];
         $paymentModes = ['Cash', 'Cheque', 'Card', 'UPI', 'Online', 'Transfer to Bank Account', 'Other'];
 
-        return view('admin.money-receipt.edit', compact('receipt', 'receiptTypes', 'paymentModes'));
+        return view('admin.money-receipt.edit', compact('receipt', 'receiptTypes', 'paymentModes', 'receiptLines', 'receiptTotals'));
     }
 
     /**
@@ -319,6 +457,7 @@ class MoneyReceiptController extends Controller
             'payment_mode' => 'required|string',
             'patient_id' => 'nullable|integer|exists:patients,id',
             'ipd_id' => 'nullable|integer|exists:ipd_details,id',
+            'opd_id' => 'nullable|integer|exists:opd_details,id',
             'final_bill_no' => 'nullable|string',
         ]);
 
@@ -346,11 +485,16 @@ class MoneyReceiptController extends Controller
             }
         }
 
-        // For receipt types that must be linked to a final bill/IPD, enforce linkage
-        if (in_array($request->receipt_type, ['Patient Due', 'Refund'], true) && !$ipd) {
+        // Patient Due stays IPD-linked. Refund allows IPD or OPD.
+        if ($request->receipt_type === 'Patient Due' && ! $ipd) {
             return redirect()->back()
                 ->withInput()
-                ->withErrors(['final_bill_no' => 'For Receipt Type "' . $request->receipt_type . '", an IPD / Final Bill must be selected.']);
+                ->withErrors(['final_bill_no' => 'For Receipt Type "Patient Due", an IPD / Final Bill must be selected.']);
+        }
+        if ($request->receipt_type === 'Refund' && ! $ipd && ! $opd) {
+            return redirect()->back()
+                ->withInput()
+                ->withErrors(['final_bill_no' => 'For Receipt Type "Refund", an IPD or OPD record must be selected.']);
         }
 
         // Determine patient_id
@@ -361,37 +505,63 @@ class MoneyReceiptController extends Controller
             $patientId = $opd->patient_id;
         }
 
-        // Determine section based on receipt type
-        $section = 'money_receipt';
-        if ($ipd || $isIpdReceiptType || in_array($request->receipt_type, ['Refund', 'Patient Due'], true)) {
-            $section = 'ipd';
-        } elseif ($opd || $isOpdReceiptType) {
-            $section = 'opd';
-        }
+        $section = $this->resolveReceiptSection(
+            $request->receipt_type,
+            $ipd,
+            $opd,
+            $isIpdReceiptType,
+            $isOpdReceiptType
+        );
 
-        $receipt->update([
+        $siblingLines = Transaction::linesForReceiptNo($receipt->receipt_no)->orderBy('id')->get();
+        $oldTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
+        $newAmount = round((float) $request->amount, 2);
+        $newDiscount = (float) ($request->discount ?? 0);
+        $newTds = (float) ($request->tds ?? 0);
+        $scale = ($oldTotals['amount'] > 0 && abs($newAmount - $oldTotals['amount']) > 0.009)
+            ? ($newAmount / $oldTotals['amount'])
+            : 1.0;
+
+        $shared = [
             'receipt_type' => $request->receipt_type,
             'slip_no' => $request->slip_no ?? null,
             'booking_no' => $request->booking_no ?? null,
             'final_bill_no' => $finalBillNo,
-            'tds' => (float) ($request->tds ?? 0),
             'paid_by' => $request->paid_by ?? null,
             'narration' => $request->narration ?? null,
             'remarks' => $request->remarks ?? null,
             'bank_name' => $request->bank_name ?? null,
             'payment_date' => $request->payment_date ?? now(),
-            'amount' => $request->amount,
-            'discount' => (float) ($request->discount ?? 0),
             'payment_mode' => $request->payment_mode,
             'cheque_no' => $request->cheque_no ?? null,
             'cheque_date' => $request->cheque_date ?? null,
             'payment_reference' => $request->payment_reference ?? null,
-            'note' => $request->note ?? null,
             'patient_id' => $patientId,
             'ipd_id' => $ipd ? $ipd->id : null,
             'opd_id' => $opd ? $opd->id : null,
             'section' => $section,
-        ]);
+        ];
+
+        DB::transaction(function () use (
+            $siblingLines,
+            $shared,
+            $scale,
+            $newDiscount,
+            $newTds,
+            $request
+        ) {
+            foreach ($siblingLines as $index => $line) {
+                $payload = $shared;
+                $payload['amount'] = round(((float) $line->amount) * $scale, 2);
+                // Keep discount/TDS on first line only (same as create).
+                $payload['discount'] = $index === 0 ? $newDiscount : 0;
+                $payload['tds'] = $index === 0 ? $newTds : 0;
+                if ($siblingLines->count() === 1) {
+                    $payload['note'] = $request->note ?? null;
+                }
+                $line->update($payload);
+            }
+        });
 
         if (in_array($request->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true)) {
             return redirect()->route('money-receipt.print', $receipt->id);
@@ -408,10 +578,11 @@ class MoneyReceiptController extends Controller
     {
         $receipt = Transaction::whereNotNull('receipt_no')->findOrFail($id);
         $receiptNo = $receipt->receipt_no;
-        $receipt->delete();
+        $deleted = Transaction::linesForReceiptNo($receiptNo)->delete();
 
         return redirect()->route('money-receipt.index')
-            ->with('success', 'Money Receipt ' . $receiptNo . ' deleted successfully.');
+            ->with('success', 'Money Receipt '.$receiptNo.' deleted successfully'
+                .($deleted > 1 ? ' ('.$deleted.' lines)' : '').'.');
     }
 
     /**
@@ -430,6 +601,13 @@ class MoneyReceiptController extends Controller
             ->whereNotNull('receipt_no')
             ->findOrFail($id);
 
+        $receiptLines = Transaction::linesForReceiptNo($receipt->receipt_no)->get();
+        $receiptTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
+        // Expose aggregated totals on the primary row for the print template.
+        $receipt->setAttribute('amount', $receiptTotals['amount']);
+        $receipt->setAttribute('discount', $receiptTotals['discount']);
+        $receipt->setAttribute('tds', $receiptTotals['tds']);
+
         $hospital = Hospital::first();
 
         $isRegistrationReceipt = in_array($receipt->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true);
@@ -437,7 +615,7 @@ class MoneyReceiptController extends Controller
             ? 'admin.money-receipt.registration-print'
             : 'admin.money-receipt.print';
 
-        $pdf = Pdf::loadView($view, compact('receipt', 'hospital'));
+        $pdf = Pdf::loadView($view, compact('receipt', 'hospital', 'receiptLines', 'receiptTotals'));
         $pdf->setPaper('a4', 'portrait');
 
         $isRefund = strcasecmp($receipt->receipt_type ?? '', 'Refund') === 0;
@@ -449,6 +627,87 @@ class MoneyReceiptController extends Controller
         }
 
         return $pdf->download($fileName);
+    }
+
+    /**
+     * Resolve ledger section for a money/refund receipt.
+     */
+    private function resolveReceiptSection(
+        string $receiptType,
+        $ipd,
+        $opd,
+        bool $isIpdReceiptType,
+        bool $isOpdReceiptType
+    ): string {
+        // IPD visit / IPD-typed receipts / Patient Due → ipd (keeps final-bill payments working).
+        if ($ipd || $isIpdReceiptType || $receiptType === 'Patient Due') {
+            return 'ipd';
+        }
+        // OPD visit / OPD-typed receipts / OPD-only Refund → opd.
+        if ($opd || $isOpdReceiptType || $receiptType === 'Refund') {
+            return 'opd';
+        }
+
+        return 'money_receipt';
+    }
+
+    /**
+     * Keep legacy bill.transaction_id in sync when a receipt line is created.
+     */
+    private function linkBillTransactionId(string $type, int $billId, int $transactionId): void
+    {
+        try {
+            if ($type === 'pathology') {
+                DB::table('pathology_billing')->where('id', $billId)->update(['transaction_id' => $transactionId]);
+            } elseif ($type === 'radiology') {
+                DB::table('radiology_billing')->where('id', $billId)->update(['transaction_id' => $transactionId]);
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Failed to set bill transaction_id after money receipt', [
+                'type' => $type,
+                'bill_id' => $billId,
+                'transaction_id' => $transactionId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * API: Pathology / Radiology / IPD charge bills for Money/Refund multi-select.
+     */
+    public function getSelectableBills(Request $request)
+    {
+        try {
+            $patientId = $request->filled('patient_id') ? (int) $request->patient_id : null;
+            $ipdId = $request->filled('ipd_id') ? (int) $request->ipd_id : null;
+            $opdId = $request->filled('opd_id') ? (int) $request->opd_id : null;
+
+            if (! $patientId && ! $ipdId && ! $opdId) {
+                return response()->json(['data' => [], 'message' => 'Select a patient / IPD / OPD first.']);
+            }
+
+            $bills = app(MoneyReceiptBillService::class)->listForVisit($patientId, $ipdId, $opdId);
+
+            return response()->json([
+                'data' => $bills,
+                'counts' => [
+                    'pathology' => collect($bills)->where('type', 'pathology')->count(),
+                    'radiology' => collect($bills)->where('type', 'radiology')->count(),
+                    'ipd_charge' => collect($bills)->where('type', 'ipd_charge')->count(),
+                ],
+            ]);
+        } catch (\Throwable $e) {
+            \Log::error('Selectable bills failed', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return response()->json([
+                'data' => [],
+                'error' => 'Unable to load bills',
+                'message' => $e->getMessage(),
+            ], 500);
+        }
     }
 
     /**

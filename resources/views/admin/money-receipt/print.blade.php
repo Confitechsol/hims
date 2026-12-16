@@ -399,10 +399,26 @@
             <!-- Payment Information Section -->
             <div class="payment_section">
                 @php
-                    $amount = (float) ($receipt->amount ?? 0);
-                    $discount = (float) ($receipt->discount ?? 0);
-                    $tds = (float) ($receipt->tds ?? 0);
+                    $amount = (float) ($receiptTotals['amount'] ?? $receipt->amount ?? 0);
+                    $discount = (float) ($receiptTotals['discount'] ?? $receipt->discount ?? 0);
+                    $tds = (float) ($receiptTotals['tds'] ?? $receipt->tds ?? 0);
                     $finalAmount = max(0, $amount - $discount - $tds);
+                    $printLines = $receiptLines ?? collect();
+                @endphp
+                @if($printLines->count() > 1)
+                <div style="margin-bottom:8px; font-size:9px;">
+                    <strong>Linked bills:</strong>
+                    <table style="width:100%; border-collapse:collapse; margin-top:4px;">
+                        @foreach($printLines as $line)
+                        <tr>
+                            <td style="padding:2px 0;">{{ \Illuminate\Support\Str::limit($line->note ?? ('Line #'.$line->id), 70) }}</td>
+                            <td style="padding:2px 0; text-align:right; white-space:nowrap;">Rs. {{ number_format($line->amount ?? 0, 2) }}</td>
+                        </tr>
+                        @endforeach
+                    </table>
+                </div>
+                @endif
+                @php
                     $amountInWords = '';
                     if ($finalAmount > 0 && class_exists(\App\Helpers\NumberToWords::class)) {
                         try {

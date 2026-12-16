@@ -162,6 +162,60 @@
                         </div>
                     </div>
 
+                    @php
+                        $editTotals = $receiptTotals ?? [
+                            'amount' => (float) ($receipt->amount ?? 0),
+                            'discount' => (float) ($receipt->discount ?? 0),
+                            'tds' => (float) ($receipt->tds ?? 0),
+                            'final' => max(0, (float)($receipt->amount ?? 0) - (float)($receipt->discount ?? 0) - (float)($receipt->tds ?? 0)),
+                            'line_count' => 1,
+                        ];
+                        $editLines = $receiptLines ?? collect([$receipt]);
+                    @endphp
+
+                    @if($editLines->count() > 0)
+                    <div class="card mb-3">
+                        <div class="card-header bg-light">
+                            <h6 class="mb-0"><i class="fas fa-list-check me-2"></i>Linked Bills ({{ $editLines->count() }}) — read-only</h6>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-sm mb-0">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Type</th>
+                                            <th>Note / Bill</th>
+                                            <th class="text-end">Amount (₹)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($editLines as $line)
+                                            <tr>
+                                                <td>
+                                                    @if($line->pathology_billing_id)
+                                                        Pathology #{{ $line->pathology_billing_id }}
+                                                    @elseif($line->radiology_billing_id)
+                                                        Radiology #{{ $line->radiology_billing_id }}
+                                                    @elseif(!empty($line->ipd_charge_id))
+                                                        IPD Charge #{{ $line->ipd_charge_id }}
+                                                    @else
+                                                        {{ $line->receipt_type ?? 'Receipt' }}
+                                                    @endif
+                                                </td>
+                                                <td>{{ $line->note ?? '—' }}</td>
+                                                <td class="text-end">{{ number_format($line->amount ?? 0, 2) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="px-3 py-2 small text-muted border-top">
+                                Changing Amount will scale all linked bill lines proportionally. Bill links cannot be changed here — create a new receipt to re-select bills.
+                            </div>
+                        </div>
+                    </div>
+                    @endif
+
                     <!-- Payment Detail Section -->
                     <div class="card mb-3">
                         <div class="card-header bg-light">
@@ -172,22 +226,22 @@
                                 <div class="col-md-3">
                                     <label class="form-label">Amount (₹) <span class="text-danger">*</span></label>
                                     <input type="number" step="0.01" min="0.01" name="amount" class="form-control" 
-                                        value="{{ old('amount', $receipt->amount) }}" placeholder="0.00" required>
+                                        value="{{ old('amount', $editTotals['amount']) }}" placeholder="0.00" required>
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Discount (₹)</label>
                                     <input type="number" step="0.01" min="0" name="discount" class="form-control"
-                                        value="{{ old('discount', $receipt->discount ?? 0) }}" placeholder="0.00">
+                                        value="{{ old('discount', $editTotals['discount']) }}" placeholder="0.00">
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">TDS (₹)</label>
                                     <input type="number" step="0.01" min="0" name="tds" class="form-control" 
-                                        value="{{ old('tds', $receipt->tds ?? 0) }}" placeholder="0.00">
+                                        value="{{ old('tds', $editTotals['tds']) }}" placeholder="0.00">
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Final Amount (₹)</label>
                                     <input type="text" id="final_amount_display" class="form-control"
-                                        value="{{ number_format(max(0, (float)($receipt->amount ?? 0) - (float)($receipt->discount ?? 0) - (float)($receipt->tds ?? 0)), 2, '.', '') }}"
+                                        value="{{ number_format($editTotals['final'], 2, '.', '') }}"
                                         readonly>
                                     <small class="text-muted">Amount - Discount - TDS</small>
                                 </div>
