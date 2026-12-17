@@ -753,7 +753,7 @@ class PatientController extends Controller
         }
         $departmentNameString = implode(',', $departmentNames);
 
-        Patient::create([
+        $patient = Patient::create([
             'patient_name'          => $data['name'],
             'gender'                => $data['gender'],
             
@@ -779,7 +779,9 @@ class PatientController extends Controller
             'department_name'       => $departmentNameString,
         ]);
 
-        return redirect()->back()->with('success', 'Patient saved successfully!');
+        return redirect()->route('opd', ['page' => 1])
+            ->with('success', 'Patient saved successfully! Please complete the OPD appointment.')
+            ->with('new_patient_id', $patient->id);
     }
 
 

@@ -50,7 +50,7 @@
                                     <select name="receipt_type" class="form-select" required>
                                         <option value="">-- Select --</option>
                                         @foreach($receiptTypes as $type)
-                                            <option value="{{ $type }}" {{ old('receipt_type', 'Current') == $type ? 'selected' : '' }}>
+                                            <option value="{{ $type }}" {{ old('receipt_type', request('receipt_type', 'Current')) == $type ? 'selected' : '' }}>
                                                 {{ $type }}
                                             </option>
                                         @endforeach
@@ -81,21 +81,22 @@
                                     <label class="form-label">Patient Name <span class="text-danger">*</span></label>
                                     <div class="autocomplete-container">
                                         <input type="text" id="patient_search" class="form-control" 
-                                            placeholder="Search by IPD/OPD No, Patient Name, or Phone" autocomplete="off" required>
-                                        <input type="hidden" name="patient_id" id="patient_id" value="{{ old('patient_id') }}">
+                                            placeholder="Search by IPD/OPD No, Patient Name, or Phone" autocomplete="off"
+                                            value="{{ old('patient_name', $selectedPatient->patient_name ?? '') }}" required>
+                                        <input type="hidden" name="patient_id" id="patient_id" value="{{ old('patient_id', $selectedPatient->id ?? '') }}">
                                         <input type="hidden" name="ipd_id" id="ipd_id" value="{{ old('ipd_id') }}">
-                                        <input type="hidden" name="opd_id" id="opd_id" value="{{ old('opd_id') }}">
+                                        <input type="hidden" name="opd_id" id="opd_id" value="{{ old('opd_id', $selectedOpd->id ?? '') }}">
                                         <div id="patient_suggestions" class="autocomplete-suggestions"></div>
                                     </div>
                                     <small class="text-muted">Start typing to search (IPD/OPD No, Patient Name, Phone)</small>
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Phone</label>
-                                    <input type="text" id="patient_phone" class="form-control" readonly>
+                                    <input type="text" id="patient_phone" class="form-control" readonly value="{{ $selectedPatient->mobileno ?? '' }}">
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Address</label>
-                                    <input type="text" id="patient_address" class="form-control" readonly>
+                                    <input type="text" id="patient_address" class="form-control" readonly value="{{ $selectedPatient->address ?? '' }}">
                                 </div>
                                 <div class="col-md-12">
                                     <label class="form-label">Final Bill No.</label>
@@ -447,10 +448,22 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Receipt Type change - show/hide case/prescription number field
     const receiptTypeSelect = document.querySelector('select[name="receipt_type"]');
+    const moneyReceiptForm = document.getElementById('moneyReceiptForm');
     const casePrescriptionField = document.getElementById('casePrescriptionField');
     const casePrescriptionInput = document.getElementById('case_prescription_no');
     const ipdIdInput = document.getElementById('ipd_id');
     const opdIdInput = document.getElementById('opd_id');
+
+    if (moneyReceiptForm && receiptTypeSelect) {
+        moneyReceiptForm.addEventListener('submit', function() {
+            const registrationReceiptTypes = ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'];
+            if (registrationReceiptTypes.includes(receiptTypeSelect.value)) {
+                moneyReceiptForm.target = '_blank';
+            } else {
+                moneyReceiptForm.removeAttribute('target');
+            }
+        });
+    }
     
     function updateCasePrescriptionNo() {
         const receiptType = receiptTypeSelect ? receiptTypeSelect.value : '';

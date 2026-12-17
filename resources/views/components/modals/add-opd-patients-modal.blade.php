@@ -310,7 +310,7 @@
 
                     </div>
                     <div class="modal-footer">
-                        <button type="submit" class="btn btn-primary">Save Patient</button>
+                        <button type="submit" class="btn btn-primary">Save And Next</button>
                     </div>
                 </form>
             </div>

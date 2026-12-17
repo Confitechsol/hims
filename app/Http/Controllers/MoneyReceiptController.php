@@ -109,8 +109,17 @@ class MoneyReceiptController extends Controller
     /**
      * Show form for creating new money receipt
      */
-    public function create()
+    public function create(Request $request)
     {
+        $selectedPatient = $request->filled('patient_id')
+            ? Patient::find($request->input('patient_id'))
+            : null;
+        $selectedOpd = $request->filled('opd_id') && $selectedPatient
+            ? OpdDetail::where('id', $request->input('opd_id'))
+                ->where('patient_id', $selectedPatient->id)
+                ->first()
+            : null;
+
         $receiptTypes = [
             'Current',
             'Patient Due',
@@ -137,7 +146,13 @@ class MoneyReceiptController extends Controller
         // Get the next receipt number (latest + 1) for display
         $nextReceiptNo = Transaction::generateReceiptNo(now());
         
-        return view('admin.money-receipt.create', compact('receiptTypes', 'paymentModes', 'nextReceiptNo'));
+        return view('admin.money-receipt.create', compact(
+            'receiptTypes',
+            'paymentModes',
+            'nextReceiptNo',
+            'selectedPatient',
+            'selectedOpd'
+        ));
     }
 
     /**

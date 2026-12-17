@@ -790,7 +790,8 @@
                                         class="required">*</span></label>
                                 <input type="datetime-local"
                                     class="form-control @error('appointment_date') is-invalid @enderror"
-                                    name="appointment_date">
+                                    name="appointment_date"
+                                    value="{{ old('appointment_date', now()->format('Y-m-d\TH:i')) }}">
 
                                 @error('appointment_date')
                                     <div class="invalid-feedback">{{ $message }}</div>
@@ -896,7 +897,7 @@
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
                             </div>
-                            {{-- <div class="col-md-6">
+                            <div class="col-md-6">
                                 <label class="form-label">Applied Charge (INR) <span class="required">*</span></label>
                                 <input type="number"
                                     class="form-control @error('applied_charge') is-invalid @enderror"
@@ -904,7 +905,7 @@
                                 @error('applied_charge')
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
-                            </div> --}}
+                            </div>
                             {{-- <div class="col-md-4">
                                 <label class="form-label">Discount</label>
                                 <div class="input-group">
@@ -928,7 +929,7 @@
                                     <span class="input-group-text">%</span>
                                 </div>
                             </div> --}}
-                            <div class="col-md-4">
+                            {{-- <div class="col-md-4">
                                 <label class="form-label">Amount (INR) <span class="required">*</span></label>
                                 <input type="number" class="form-control @error('amount') is-invalid @enderror"
                                     name="amount" id="amount" placeholder="0.00" value="{{old('amount')}}">
@@ -948,8 +949,8 @@
                                 @error('payment_mode')
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
-                            </div>
-                            <div class="col-md-6">
+                            </div> --}}
+                            {{-- <div class="col-md-6">
                                 <label class="form-label">Paid Amount (INR) <span class="required">*</span></label>
                                 <input type="number" class="form-control @error('paid_amount') is-invalid @enderror"
                                     name="paid_amount" id="paid_amount" placeholder="0.00">
@@ -977,7 +978,7 @@
                                 @error('live_consultation')
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
-                            </div>
+                            </div> --}}
                         </div>
                     </div>
 
@@ -1113,7 +1114,7 @@
                         <i class="bi bi-floppy me-2"></i>Save
                     </button>
                     <button type="submit" class="btn btn-primary" name="save_print" value="1">
-                        <i class="bi bi-printer me-2"></i>Save & Print
+                        <i class="bi bi-printer me-2"></i>Save & Next
                     </button>
                 </div>
             </form>
@@ -1139,7 +1140,7 @@
             selected
             .marital_status || 'N/A';
         document.getElementById('patient_blood_value').textContent = selected
-            .blood_group.name ||
+            .blood_group?.name ||
             'N/A';
         document.getElementById('patient_phone_value').textContent = selected
             .mobileno || 'N/A';
@@ -1148,12 +1149,9 @@
             'N/A';
 
         document.getElementById('patient_tpa_value').textContent = selected
-            .organisation
-            .organisation_name || 'N/A';
+            .organisation?.organisation_name || 'N/A';
         document.getElementById('patient_tpa_code_value').textContent = selected
-            .organisation
-            .code ||
-            'N/A';
+            .organisation?.code || 'N/A';
         document.getElementById('patient_tpa_validity_value').textContent = selected
             .tpa_validity || 'N/A';
         document.getElementById('patient_identification_value').textContent =
@@ -1251,6 +1249,12 @@
                         }
                         patientSelect.appendChild(option);
                     });
+
+                    const newPatientId = @json(session('new_patient_id'));
+                    if (newPatientId) {
+                        patientSelect.value = newPatientId;
+                        patientSelect.dispatchEvent(new Event('change'));
+                    }
                 })
                 .catch(error => {
                     console.error('Error fetching patients:', error);
@@ -1291,6 +1295,19 @@
                 }
             });
         })
+    });
+</script>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        if (!@json(session('new_patient_id'))) {
+            return;
+        }
+
+        const createOpdModal = document.getElementById('createOpdModal');
+        if (createOpdModal) {
+            bootstrap.Modal.getOrCreateInstance(createOpdModal).show();
+        }
     });
 </script>
 

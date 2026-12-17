@@ -124,10 +124,10 @@ class OpdController extends Controller
            // 'applied_charge'       => 'required|numeric|min:0',
            // 'discount'             => 'required|numeric|min:0',
           //  'tax'                  => 'nullable|numeric|min:0',
-            'amount'               => 'required|numeric|min:0',
+            'amount'               => 'nullable|numeric|min:0',
             'payment_mode'         => 'nullable|string|max:50',
             'payment_date'         => 'nullable|date',
-            'paid_amount'          => 'required|numeric|min:0',
+            'paid_amount'          => 'nullable|numeric|min:0',
             'live_consultation'    => 'nullable|string|max:100',
             'symptoms_type'        => 'nullable|array',
             'symptoms_type.*'      => 'nullable|integer|exists:symptoms_classification,id',
@@ -285,6 +285,14 @@ class OpdController extends Controller
             $visitDetail->save();
 
             DB::commit();
+
+            if ($request->boolean('save_print')) {
+                return redirect()->route('money-receipt.create', [
+                    'patient_id' => $opd->patient_id,
+                    'opd_id' => $opd->id,
+                    'receipt_type' => 'REG.FEES',
+                ]);
+            }
 
             return redirect()->route('opd')->with('success', 'OPD record created successfully . ');
         } catch (\Exception $e) {
