@@ -195,7 +195,7 @@ class OpdController extends Controller
         //    $opd->discount        = $request->discount;
         //    $opd->tax             = $request->tax ?? 0;
         //    $opd->amount          = $request->amount ?? 0;
-            $opd->paid_amount     = $request->paid_amount;
+            $opd->paid_amount     = $request->paid_amount ?? 0;
             $opd->payment_date    = $request->payment_date;
             $opd->payment_mode    = $request->payment_mode;
 
