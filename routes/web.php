@@ -98,6 +98,7 @@ use App\Http\Controllers\TransactionReportController;
 use App\Http\Controllers\VisitorsController;
 use App\Http\Controllers\BackendBillController;
 use App\Http\Controllers\BackendMoneyReciptController;
+use App\Http\Controllers\EstimateController;
 use App\Http\Controllers\VitalController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\PatientReportController;
@@ -203,6 +204,7 @@ Route::middleware(['admin'])->group(function () {
     Route::post('opd/patient', [PatientController::class, 'opdPatientStore'])->name('opd-patient-store');
 
     //Backend Bill
+    Route::get('/estimate', [EstimateController::class, 'index'])->name('estimate');
     Route::get('/backend', [BackendBillController::class, 'index'])->name('backend');
     Route::post('/backend',[BackendBillController::class, 'store'])->name('backend-store');
     Route::get('/backend-bill/{id}/edit', [BackendBillController::class, 'edit'])->name('backend.edit');

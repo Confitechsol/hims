@@ -218,6 +218,9 @@
                                     <li><a href="{{ route('backend') }}"
                                             class="{{ request()->routeIs('backend') ? 'active' : '' }}">BACKEND Patient
                                             Details</a></li>
+                                    <li><a href="{{ route('estimate') }}"
+                                            class="{{ request()->routeIs('estimate') ? 'active' : '' }}">ESTIMATE Patient
+                                            Pathology & Radiology</a></li>
 
 
                                 </ul>
