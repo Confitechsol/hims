@@ -10,8 +10,10 @@ use App\Models\OpdPrescription;
 use App\Models\PathologyBilling;
 use App\Models\RadiologyBilling;
 use App\Models\Transaction;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
 
 class MoneyReceiptBillService
 {
@@ -50,8 +52,11 @@ class MoneyReceiptBillService
 
     /**
      * Resolve posted selected_bill_keys into validated bill payloads.
+     * Pathology and radiology accept a partial amount up to the payable/refundable limit.
+     * IPD charge bills stay at the full balance (or full paid amount on refund).
      *
      * @param  list<string>  $keys  e.g. ["pathology:12","radiology:3","ipd_charge:9"]
+     * @param  array<string, mixed>  $amounts  keyed by bill key
      * @return list<array{type:string,id:int,amount:float,label:string,receipt_type_hint:string,case_reference_id:mixed}>
      */
     public function resolveSelectedKeys(
@@ -59,7 +64,8 @@ class MoneyReceiptBillService
         ?int $patientId,
         ?int $ipdId,
         ?int $opdId,
-        bool $forRefund = false
+        bool $forRefund = false,
+        array $amounts = []
     ): array {
         $available = collect($this->listForVisit($patientId, $ipdId, $opdId))
             ->keyBy('key');
@@ -71,20 +77,39 @@ class MoneyReceiptBillService
                 continue;
             }
             $row = $available->get($key);
-            if ($forRefund) {
-                // Refund only against what was already receipted for this bill.
-                $amount = (float) ($row['paid_amount'] ?? 0);
-            } else {
-                // Pay only remaining balance — never re-pay settled bills.
-                $amount = (float) ($row['balance'] ?? 0);
-            }
-            if ($amount <= 0) {
+            $limit = $forRefund
+                ? (float) ($row['paid_amount'] ?? 0)
+                : (float) ($row['balance'] ?? 0);
+            if ($limit <= 0) {
                 continue;
             }
+
+            $allowsPartial = in_array($row['type'], ['pathology', 'radiology'], true);
+            $requested = array_key_exists($key, $amounts) && $amounts[$key] !== null && $amounts[$key] !== ''
+                ? round((float) $amounts[$key], 2)
+                : round($limit, 2);
+
+            if (! $allowsPartial) {
+                $requested = round($limit, 2);
+            }
+
+            if ($requested <= 0) {
+                throw new InvalidArgumentException(
+                    ($row['bill_no'] ?? $key).' amount must be greater than zero.'
+                );
+            }
+            if ($requested - $limit > 0.009) {
+                $verb = $forRefund ? 'refund' : 'pay';
+                throw new InvalidArgumentException(
+                    ($row['bill_no'] ?? $key).' cannot '.$verb.' '.number_format($requested, 2)
+                    .'. Maximum is '.number_format($limit, 2).'.'
+                );
+            }
+
             $resolved[] = [
                 'type' => $row['type'],
                 'id' => (int) $row['id'],
-                'amount' => round($amount, 2),
+                'amount' => $requested,
                 'label' => $row['bill_no'].' '.$row['description'],
                 'receipt_type_hint' => $row['receipt_type_hint'] ?? 'Current',
                 'case_reference_id' => $row['case_reference_id'] ?? null,
@@ -92,6 +117,260 @@ class MoneyReceiptBillService
         }
 
         return $resolved;
+    }
+
+    /**
+     * Maximum amount this existing receipt line may be edited to.
+     */
+    public function editableLimitForLine(Transaction $line, bool $forRefund): float
+    {
+        $current = round(abs((float) $line->amount), 2);
+        $excludeReceiptNo = $line->receipt_no;
+
+        if ($line->pathology_billing_id) {
+            $bill = PathologyBilling::find($line->pathology_billing_id);
+            $net = (float) ($bill->net_amount ?? 0);
+            $paidOthers = $this->paidAgainstPathology((int) $line->pathology_billing_id, $excludeReceiptNo);
+            if ($forRefund) {
+                return round(max(0, $paidOthers), 2);
+            }
+
+            return round(max(0, $net - $paidOthers), 2);
+        }
+
+        if ($line->radiology_billing_id) {
+            $bill = RadiologyBilling::find($line->radiology_billing_id);
+            $net = (float) ($bill->net_amount ?? 0);
+            $paidOthers = $this->paidAgainstRadiology((int) $line->radiology_billing_id, $excludeReceiptNo);
+            if ($forRefund) {
+                return round(max(0, $paidOthers), 2);
+            }
+
+            return round(max(0, $net - $paidOthers), 2);
+        }
+
+        if (! empty($line->ipd_charge_id) || $this->ipdChargeIdFromNote($line)) {
+            $chargeId = (int) ($line->ipd_charge_id ?: $this->ipdChargeIdFromNote($line));
+            $charge = IpdCharges::find($chargeId);
+            $net = (float) ($charge->net_amount ?? 0);
+            $paidOthers = $this->paidAgainstIpdCharge($chargeId, $excludeReceiptNo);
+            if ($forRefund) {
+                return round(max(0, $paidOthers), 2);
+            }
+
+            return round(max(0, $net - $paidOthers), 2);
+        }
+
+        return $current;
+    }
+
+    /**
+     * @param  Collection<int, Transaction>|iterable<Transaction>  $lines
+     * @return array<int, array{net:float,paid:float,balance:float,this_amount:float,bill_no:string}>
+     */
+    public function statusForLines($lines): array
+    {
+        $status = [];
+        foreach ($lines as $line) {
+            $thisAmount = round(abs((float) $line->amount), 2);
+            if ($line->pathology_billing_id) {
+                $bill = $line->relationLoaded('pathologyBilling')
+                    ? $line->pathologyBilling
+                    : PathologyBilling::find($line->pathology_billing_id);
+                $net = (float) ($bill->net_amount ?? 0);
+                $paid = $this->paidAgainstPathology((int) $line->pathology_billing_id);
+                $status[$line->id] = [
+                    'net' => $net,
+                    'paid' => $paid,
+                    'balance' => max(0, round($net - $paid, 2)),
+                    'this_amount' => $thisAmount,
+                    'bill_no' => 'PATB'.str_pad((string) $line->pathology_billing_id, 2, '0', STR_PAD_LEFT),
+                ];
+            } elseif ($line->radiology_billing_id) {
+                $bill = $line->relationLoaded('radiologyBilling')
+                    ? $line->radiologyBilling
+                    : RadiologyBilling::find($line->radiology_billing_id);
+                $net = (float) ($bill->net_amount ?? 0);
+                $paid = $this->paidAgainstRadiology((int) $line->radiology_billing_id);
+                $status[$line->id] = [
+                    'net' => $net,
+                    'paid' => $paid,
+                    'balance' => max(0, round($net - $paid, 2)),
+                    'this_amount' => $thisAmount,
+                    'bill_no' => 'RADB'.str_pad((string) $line->radiology_billing_id, 2, '0', STR_PAD_LEFT),
+                ];
+            } elseif (! empty($line->ipd_charge_id) || $this->ipdChargeIdFromNote($line)) {
+                $chargeId = (int) ($line->ipd_charge_id ?: $this->ipdChargeIdFromNote($line));
+                $charge = IpdCharges::find($chargeId);
+                $net = (float) ($charge->net_amount ?? 0);
+                $paid = $this->paidAgainstIpdCharge($chargeId);
+                $status[$line->id] = [
+                    'net' => $net,
+                    'paid' => $paid,
+                    'balance' => max(0, round($net - $paid, 2)),
+                    'this_amount' => $thisAmount,
+                    'bill_no' => 'IPDC'.str_pad((string) $chargeId, 2, '0', STR_PAD_LEFT),
+                ];
+            }
+        }
+
+        return $status;
+    }
+
+    /**
+     * A pathology/radiology receipt is a part payment when any linked line is below that bill's net amount.
+     *
+     * @param  Collection<int, Transaction>|iterable<Transaction>  $lines
+     */
+    public function isPartPaymentReceipt($lines): bool
+    {
+        foreach ($lines as $line) {
+            if (strcasecmp((string) ($line->receipt_type ?? ''), 'Refund') === 0) {
+                return false;
+            }
+            $amount = round(abs((float) $line->amount), 2);
+            if ($line->pathology_billing_id) {
+                $bill = $line->relationLoaded('pathologyBilling')
+                    ? $line->pathologyBilling
+                    : PathologyBilling::find($line->pathology_billing_id);
+                $net = round((float) ($bill->net_amount ?? 0), 2);
+                if ($net > 0 && $amount + 0.009 < $net) {
+                    return true;
+                }
+            } elseif ($line->radiology_billing_id) {
+                $bill = $line->relationLoaded('radiologyBilling')
+                    ? $line->radiologyBilling
+                    : RadiologyBilling::find($line->radiology_billing_id);
+                $net = round((float) ($bill->net_amount ?? 0), 2);
+                if ($net > 0 && $amount + 0.009 < $net) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Test rows and bill total for the part-payment receipt body.
+     *
+     * @param  Collection<int, Transaction>|iterable<Transaction>  $lines
+     * @return array{items:list<array{name:string,code:string,delivery:string,amount:float}>,bill_total:float}
+     */
+    public function partPaymentPrintItems($lines): array
+    {
+        $items = [];
+        $billTotal = 0.0;
+
+        foreach ($lines as $line) {
+            if ($line->pathology_billing_id) {
+                $bill = PathologyBilling::with(['reports.pathology:id,test_name,short_name,report_days'])
+                    ->find($line->pathology_billing_id);
+                if (! $bill) {
+                    continue;
+                }
+                $billTotal += (float) ($bill->net_amount ?? 0);
+                $billDate = $bill->date ? Carbon::parse($bill->date) : null;
+                $reports = $bill->reports ?? collect();
+                if ($reports->isEmpty()) {
+                    $items[] = [
+                        'name' => $bill->note ?: 'Pathology bill',
+                        'code' => '-',
+                        'delivery' => '-',
+                        'amount' => (float) ($bill->net_amount ?? 0),
+                    ];
+                    continue;
+                }
+                foreach ($reports as $report) {
+                    $test = $report->pathology;
+                    $items[] = [
+                        'name' => $test->test_name ?? ($report->report_name ?: 'Pathology test'),
+                        'code' => $test->short_name ?: '-',
+                        'delivery' => $this->deliveryDate($report->reporting_date, $report->collection_date, $billDate, $test->report_days ?? 0),
+                        'amount' => (float) ($report->apply_charge ?? 0),
+                    ];
+                }
+            } elseif ($line->radiology_billing_id) {
+                $bill = RadiologyBilling::with(['reports.radiology:id,test_name,short_name,report_days'])
+                    ->find($line->radiology_billing_id);
+                if (! $bill) {
+                    continue;
+                }
+                $billTotal += (float) ($bill->net_amount ?? 0);
+                $billDate = $bill->date ? Carbon::parse($bill->date) : null;
+                $reports = $bill->reports ?? collect();
+                if ($reports->isEmpty()) {
+                    $items[] = [
+                        'name' => $bill->note ?: 'Radiology bill',
+                        'code' => '-',
+                        'delivery' => '-',
+                        'amount' => (float) ($bill->net_amount ?? 0),
+                    ];
+                    continue;
+                }
+                foreach ($reports as $report) {
+                    $test = $report->radiology;
+                    $items[] = [
+                        'name' => $test->test_name ?? ($report->report_name ?: 'Radiology test'),
+                        'code' => $test->short_name ?: '-',
+                        'delivery' => $this->deliveryDate($report->reporting_date, $report->collection_date, $billDate, $test->report_days ?? 0),
+                        'amount' => (float) ($report->apply_charge ?? 0),
+                    ];
+                }
+            }
+        }
+
+        if ($items === []) {
+            foreach ($lines as $line) {
+                $items[] = [
+                    'name' => $line->note ?: ($line->receipt_type ?: 'Payment'),
+                    'code' => '-',
+                    'delivery' => '-',
+                    'amount' => (float) ($line->amount ?? 0),
+                ];
+                $billTotal += (float) ($line->amount ?? 0);
+            }
+        }
+
+        return [
+            'items' => $items,
+            'bill_total' => round($billTotal, 2),
+        ];
+    }
+
+    protected function deliveryDate($reportingDate, $collectionDate, ?Carbon $billDate, $reportDays): string
+    {
+        if (! empty($reportingDate)) {
+            try {
+                return Carbon::parse($reportingDate)->format('d/m/Y');
+            } catch (\Throwable $e) {
+                // Fall through to the calculated delivery date.
+            }
+        }
+
+        $base = null;
+        if (! empty($collectionDate)) {
+            try {
+                $base = Carbon::parse($collectionDate);
+            } catch (\Throwable $e) {
+                $base = null;
+            }
+        }
+        $base = $base ?: $billDate;
+        if (! $base) {
+            return '-';
+        }
+
+        return $base->copy()->addDays((int) $reportDays)->format('d/m/Y');
+    }
+
+    protected function ipdChargeIdFromNote(Transaction $line): ?int
+    {
+        if (preg_match('/\[ipd_charge:(\d+)\]/', (string) $line->note, $m)) {
+            return (int) $m[1];
+        }
+
+        return null;
     }
 
     /**
@@ -363,17 +642,17 @@ class MoneyReceiptBillService
         return (string) $caseReferenceId;
     }
 
-    protected function paidAgainstPathology(int $billId): float
+    protected function paidAgainstPathology(int $billId, ?string $excludeReceiptNo = null): float
     {
-        return $this->netPaid(fn ($q) => $q->where('pathology_billing_id', $billId));
+        return $this->netPaid(fn ($q) => $q->where('pathology_billing_id', $billId), $excludeReceiptNo);
     }
 
-    protected function paidAgainstRadiology(int $billId): float
+    protected function paidAgainstRadiology(int $billId, ?string $excludeReceiptNo = null): float
     {
-        return $this->netPaid(fn ($q) => $q->where('radiology_billing_id', $billId));
+        return $this->netPaid(fn ($q) => $q->where('radiology_billing_id', $billId), $excludeReceiptNo);
     }
 
-    protected function paidAgainstIpdCharge(int $chargeId): float
+    protected function paidAgainstIpdCharge(int $chargeId, ?string $excludeReceiptNo = null): float
     {
         return $this->netPaid(function ($q) use ($chargeId) {
             if (Schema::hasColumn('transactions', 'ipd_charge_id')) {
@@ -383,17 +662,20 @@ class MoneyReceiptBillService
                 $q->where('bill_id', $chargeId)
                     ->where('note', 'like', '%[ipd_charge:'.$chargeId.']%');
             }
-        });
+        }, $excludeReceiptNo);
     }
 
     /**
      * @param  callable(\Illuminate\Database\Eloquent\Builder):void  $constrain
      */
-    protected function netPaid(callable $constrain): float
+    protected function netPaid(callable $constrain, ?string $excludeReceiptNo = null): float
     {
         $query = Transaction::query()
             ->whereNotNull('receipt_no')
             ->where('type', 'payment');
+        if ($excludeReceiptNo) {
+            $query->where('receipt_no', '!=', $excludeReceiptNo);
+        }
         $constrain($query);
 
         $rows = $query->get(['amount', 'receipt_type']);

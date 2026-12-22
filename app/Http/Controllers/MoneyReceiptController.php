@@ -172,6 +172,8 @@ class MoneyReceiptController extends Controller
             'final_bill_no' => 'nullable|string',
             'selected_bill_keys' => 'nullable|array',
             'selected_bill_keys.*' => 'string',
+            'selected_bill_amounts' => 'nullable|array',
+            'selected_bill_amounts.*' => 'nullable|numeric|min:0.01',
         ]);
 
         // Generate receipt number based on payment date (financial year)
@@ -261,13 +263,20 @@ class MoneyReceiptController extends Controller
         $isRefund = strcasecmp((string) $request->receipt_type, 'Refund') === 0;
         $selectedBills = [];
         if (! empty($selectedKeys)) {
-            $selectedBills = app(MoneyReceiptBillService::class)->resolveSelectedKeys(
-                $selectedKeys,
-                $patientId ? (int) $patientId : null,
-                $ipd?->id,
-                $opd?->id,
-                $isRefund
-            );
+            try {
+                $selectedBills = app(MoneyReceiptBillService::class)->resolveSelectedKeys(
+                    $selectedKeys,
+                    $patientId ? (int) $patientId : null,
+                    $ipd?->id,
+                    $opd?->id,
+                    $isRefund,
+                    (array) $request->input('selected_bill_amounts', [])
+                );
+            } catch (\InvalidArgumentException $e) {
+                return redirect()->back()
+                    ->withInput()
+                    ->withErrors(['selected_bill_keys' => $e->getMessage()]);
+            }
             if (empty($selectedBills)) {
                 return redirect()->back()
                     ->withInput()
@@ -318,15 +327,9 @@ class MoneyReceiptController extends Controller
                 $headerNote,
                 $request
             ) {
-                $billSum = round(collect($selectedBills)->sum('amount'), 2);
-                $formAmount = round((float) $request->amount, 2);
-                // If user edited total, scale line amounts proportionally to match form amount.
-                $scale = ($billSum > 0 && abs($formAmount - $billSum) > 0.009)
-                    ? ($formAmount / $billSum)
-                    : 1.0;
-
+                // Line amounts are authoritative. Pathology/radiology may be partial; IPD charges stay at full balance.
                 foreach ($selectedBills as $index => $bill) {
-                    $lineAmount = round(((float) $bill['amount']) * $scale, 2);
+                    $lineAmount = round((float) $bill['amount'], 2);
                     if ($lineAmount <= 0) {
                         continue;
                     }
@@ -416,8 +419,9 @@ class MoneyReceiptController extends Controller
             ->get();
         $receiptTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
         $hospital = Hospital::first();
+        $billStatuses = app(MoneyReceiptBillService::class)->statusForLines($receiptLines);
 
-        return view('admin.money-receipt.show', compact('receipt', 'hospital', 'receiptLines', 'receiptTotals'));
+        return view('admin.money-receipt.show', compact('receipt', 'hospital', 'receiptLines', 'receiptTotals', 'billStatuses'));
     }
 
     /**
@@ -431,6 +435,13 @@ class MoneyReceiptController extends Controller
 
         $receiptLines = Transaction::linesForReceiptNo($receipt->receipt_no)->get();
         $receiptTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
+        $isRefundEdit = strcasecmp((string) $receipt->receipt_type, 'Refund') === 0;
+        $billService = app(MoneyReceiptBillService::class);
+        $lineLimits = [];
+        foreach ($receiptLines as $line) {
+            $lineLimits[$line->id] = $billService->editableLimitForLine($line, $isRefundEdit);
+        }
+        $billStatuses = $billService->statusForLines($receiptLines);
 
         $receiptTypes = [
             'Current',
@@ -454,7 +465,7 @@ class MoneyReceiptController extends Controller
         ];
         $paymentModes = ['Cash', 'Cheque', 'Card', 'UPI', 'Online', 'Transfer to Bank Account', 'Other'];
 
-        return view('admin.money-receipt.edit', compact('receipt', 'receiptTypes', 'paymentModes', 'receiptLines', 'receiptTotals'));
+        return view('admin.money-receipt.edit', compact('receipt', 'receiptTypes', 'paymentModes', 'receiptLines', 'receiptTotals', 'lineLimits', 'billStatuses'));
     }
 
     /**
@@ -474,6 +485,8 @@ class MoneyReceiptController extends Controller
             'ipd_id' => 'nullable|integer|exists:ipd_details,id',
             'opd_id' => 'nullable|integer|exists:opd_details,id',
             'final_bill_no' => 'nullable|string',
+            'line_amounts' => 'nullable|array',
+            'line_amounts.*' => 'nullable|numeric|min:0.01',
         ]);
 
         // Determine if this is an OPD or IPD receipt type
@@ -533,7 +546,46 @@ class MoneyReceiptController extends Controller
         $newAmount = round((float) $request->amount, 2);
         $newDiscount = (float) ($request->discount ?? 0);
         $newTds = (float) ($request->tds ?? 0);
-        $scale = ($oldTotals['amount'] > 0 && abs($newAmount - $oldTotals['amount']) > 0.009)
+        $postedLineAmounts = (array) $request->input('line_amounts', []);
+        $hasLinkedBills = $siblingLines->contains(function ($line) {
+            return $line->pathology_billing_id || $line->radiology_billing_id || ! empty($line->ipd_charge_id);
+        });
+        $isRefundUpdate = strcasecmp((string) $request->receipt_type, 'Refund') === 0
+            || strcasecmp((string) $receipt->receipt_type, 'Refund') === 0;
+        $billService = app(MoneyReceiptBillService::class);
+        $resolvedLineAmounts = [];
+
+        if ($hasLinkedBills) {
+            foreach ($siblingLines as $line) {
+                $allowsPartial = (bool) ($line->pathology_billing_id || $line->radiology_billing_id);
+                $limit = $billService->editableLimitForLine($line, $isRefundUpdate);
+                if (array_key_exists($line->id, $postedLineAmounts) || array_key_exists((string) $line->id, $postedLineAmounts)) {
+                    $requested = round((float) ($postedLineAmounts[$line->id] ?? $postedLineAmounts[(string) $line->id]), 2);
+                } elseif ($allowsPartial) {
+                    $requested = round((float) $line->amount, 2);
+                } else {
+                    $requested = round((float) $line->amount, 2);
+                }
+                if (! $allowsPartial && ($line->pathology_billing_id || $line->radiology_billing_id || ! empty($line->ipd_charge_id))) {
+                    // IPD charge lines stay within the remaining bill amount; they are not split as a part payment.
+                    $requested = min($requested, $limit > 0 ? $limit : $requested);
+                }
+                if ($requested <= 0) {
+                    return redirect()->back()
+                        ->withInput()
+                        ->withErrors(['amount' => 'Each linked bill amount must be greater than zero.']);
+                }
+                if ($limit > 0 && $requested - $limit > 0.009) {
+                    return redirect()->back()
+                        ->withInput()
+                        ->withErrors(['amount' => 'Amount '.number_format($requested, 2).' exceeds the allowed limit of '.number_format($limit, 2).' for a linked bill.']);
+                }
+                $resolvedLineAmounts[$line->id] = $requested;
+            }
+            $newAmount = round(array_sum($resolvedLineAmounts), 2);
+        }
+
+        $scale = (! $hasLinkedBills && $oldTotals['amount'] > 0 && abs($newAmount - $oldTotals['amount']) > 0.009)
             ? ($newAmount / $oldTotals['amount'])
             : 1.0;
 
@@ -563,11 +615,14 @@ class MoneyReceiptController extends Controller
             $scale,
             $newDiscount,
             $newTds,
-            $request
+            $request,
+            $resolvedLineAmounts
         ) {
             foreach ($siblingLines as $index => $line) {
                 $payload = $shared;
-                $payload['amount'] = round(((float) $line->amount) * $scale, 2);
+                $payload['amount'] = array_key_exists($line->id, $resolvedLineAmounts)
+                    ? $resolvedLineAmounts[$line->id]
+                    : round(((float) $line->amount) * $scale, 2);
                 // Keep discount/TDS on first line only (same as create).
                 $payload['discount'] = $index === 0 ? $newDiscount : 0;
                 $payload['tds'] = $index === 0 ? $newTds : 0;
@@ -616,7 +671,9 @@ class MoneyReceiptController extends Controller
             ->whereNotNull('receipt_no')
             ->findOrFail($id);
 
-        $receiptLines = Transaction::linesForReceiptNo($receipt->receipt_no)->get();
+        $receiptLines = Transaction::linesForReceiptNo($receipt->receipt_no)
+            ->with(['pathologyBilling', 'radiologyBilling'])
+            ->get();
         $receiptTotals = Transaction::totalsForReceiptNo($receipt->receipt_no);
         // Expose aggregated totals on the primary row for the print template.
         $receipt->setAttribute('amount', $receiptTotals['amount']);
@@ -624,20 +681,44 @@ class MoneyReceiptController extends Controller
         $receipt->setAttribute('tds', $receiptTotals['tds']);
 
         $hospital = Hospital::first();
+        $billService = app(MoneyReceiptBillService::class);
+        $isPartPayment = $billService->isPartPaymentReceipt($receiptLines);
+        $partPaymentItems = [];
+        $partPaymentBillTotal = 0.0;
+        $partPaymentLetterhead = 'opd';
+        $opdPartPaymentAddress = '13 Lala Lajpat Rai Sarani (Elgin Road), Kolkata - 700020';
 
         $isRegistrationReceipt = in_array($receipt->receipt_type, ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'], true);
-        $view = $isRegistrationReceipt
-            ? 'admin.money-receipt.registration-print'
-            : 'admin.money-receipt.print';
+        if ($isRegistrationReceipt) {
+            $view = 'admin.money-receipt.registration-print';
+        } elseif ($isPartPayment) {
+            $printData = $billService->partPaymentPrintItems($receiptLines);
+            $partPaymentItems = $printData['items'];
+            $partPaymentBillTotal = $printData['bill_total'];
+            // IPD keeps the existing hospital letterhead. OPD part payment uses the clinic receipt layout.
+            $partPaymentLetterhead = $receipt->ipd_id ? 'ipd' : 'opd';
+            $view = 'admin.money-receipt.part-payment-print';
+        } else {
+            $view = 'admin.money-receipt.print';
+        }
 
-        $pdf = Pdf::loadView($view, compact('receipt', 'hospital', 'receiptLines', 'receiptTotals'));
+        $pdf = Pdf::loadView($view, compact(
+            'receipt',
+            'hospital',
+            'receiptLines',
+            'receiptTotals',
+            'partPaymentItems',
+            'partPaymentBillTotal',
+            'partPaymentLetterhead',
+            'opdPartPaymentAddress'
+        ));
         $pdf->setPaper('a4', 'portrait');
 
         $isRefund = strcasecmp($receipt->receipt_type ?? '', 'Refund') === 0;
         $baseName = $isRefund ? 'Refund_Receipt_' : 'Money_Receipt_';
         $fileName = $baseName . $receipt->receipt_no . '.pdf';
 
-        if ($isRegistrationReceipt) {
+        if ($isRegistrationReceipt || $isPartPayment) {
             return $pdf->stream($fileName);
         }
 

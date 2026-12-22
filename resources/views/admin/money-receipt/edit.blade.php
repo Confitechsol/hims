@@ -176,7 +176,7 @@
                     @if($editLines->count() > 0)
                     <div class="card mb-3">
                         <div class="card-header bg-light">
-                            <h6 class="mb-0"><i class="fas fa-list-check me-2"></i>Linked Bills ({{ $editLines->count() }}) — read-only</h6>
+                            <h6 class="mb-0"><i class="fas fa-list-check me-2"></i>Linked Bills ({{ $editLines->count() }})</h6>
                         </div>
                         <div class="card-body p-0">
                             <div class="table-responsive">
@@ -185,11 +185,18 @@
                                         <tr>
                                             <th>Type</th>
                                             <th>Note / Bill</th>
-                                            <th class="text-end">Amount (₹)</th>
+                                            <th class="text-end">Bill Net</th>
+                                            <th class="text-end">Balance left</th>
+                                            <th class="text-end">This receipt (₹)</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         @foreach($editLines as $line)
+                                            @php
+                                                $status = $billStatuses[$line->id] ?? null;
+                                                $limit = $lineLimits[$line->id] ?? (float) ($line->amount ?? 0);
+                                                $partialEditable = (bool) ($line->pathology_billing_id || $line->radiology_billing_id);
+                                            @endphp
                                             <tr>
                                                 <td>
                                                     @if($line->pathology_billing_id)
@@ -203,14 +210,27 @@
                                                     @endif
                                                 </td>
                                                 <td>{{ $line->note ?? '—' }}</td>
-                                                <td class="text-end">{{ number_format($line->amount ?? 0, 2) }}</td>
+                                                <td class="text-end">{{ $status ? number_format($status['net'], 2) : '—' }}</td>
+                                                <td class="text-end">{{ $status ? number_format($status['balance'], 2) : '—' }}</td>
+                                                <td class="text-end">
+                                                    @if($partialEditable || $status)
+                                                        <input type="number" step="0.01" min="0.01" max="{{ number_format($limit, 2, '.', '') }}"
+                                                            name="line_amounts[{{ $line->id }}]"
+                                                            class="form-control form-control-sm text-end line-amount-input"
+                                                            value="{{ old('line_amounts.'.$line->id, number_format((float) $line->amount, 2, '.', '')) }}"
+                                                            {{ $partialEditable ? '' : 'readonly' }}>
+                                                        <small class="text-muted">Max {{ number_format($limit, 2) }}</small>
+                                                    @else
+                                                        {{ number_format($line->amount ?? 0, 2) }}
+                                                    @endif
+                                                </td>
                                             </tr>
                                         @endforeach
                                     </tbody>
                                 </table>
                             </div>
                             <div class="px-3 py-2 small text-muted border-top">
-                                Changing Amount will scale all linked bill lines proportionally. Bill links cannot be changed here — create a new receipt to re-select bills.
+                                Pathology and radiology amounts can be edited up to the remaining bill limit. IPD charge lines stay at the amount already receipted. Bill links cannot be changed here.
                             </div>
                         </div>
                     </div>
@@ -225,8 +245,9 @@
                             <div class="row g-3">
                                 <div class="col-md-3">
                                     <label class="form-label">Amount (₹) <span class="text-danger">*</span></label>
-                                    <input type="number" step="0.01" min="0.01" name="amount" class="form-control" 
-                                        value="{{ old('amount', $editTotals['amount']) }}" placeholder="0.00" required>
+                                    <input type="number" step="0.01" min="0.01" name="amount" id="receipt_amount" class="form-control" 
+                                        value="{{ old('amount', $editTotals['amount']) }}" placeholder="0.00" required
+                                        {{ $editLines->contains(fn ($l) => $l->pathology_billing_id || $l->radiology_billing_id || $l->ipd_charge_id) ? 'readonly' : '' }}>
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Discount (₹)</label>
@@ -421,6 +442,28 @@ document.addEventListener('DOMContentLoaded', function() {
         togglePaymentExtraFields();
     }
 
+    function syncAmountFromLines() {
+        const inputs = document.querySelectorAll('.line-amount-input');
+        if (!inputs.length || !amountInput) return;
+        let total = 0;
+        inputs.forEach((input) => {
+            const max = parseFloat(input.getAttribute('max')) || 0;
+            let value = parseFloat(input.value) || 0;
+            if (max > 0 && value > max) {
+                value = max;
+                input.value = value.toFixed(2);
+            }
+            total += value;
+        });
+        amountInput.value = total.toFixed(2);
+        updateFinalAmountDisplay();
+    }
+
+    document.querySelectorAll('.line-amount-input').forEach((input) => {
+        input.addEventListener('input', syncAmountFromLines);
+        input.addEventListener('change', syncAmountFromLines);
+    });
+
     function updateFinalAmountDisplay() {
         if (!finalAmountDisplay) return;
         const amount = parseFloat(amountInput?.value || 0) || 0;
@@ -437,6 +480,9 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
     updateFinalAmountDisplay();
+    if (document.querySelectorAll('.line-amount-input').length) {
+        syncAmountFromLines();
+    }
 
     // Receipt Type change - show/hide case/prescription number field
     const receiptTypeSelect = document.querySelector('select[name="receipt_type"]');

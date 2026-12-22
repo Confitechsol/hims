@@ -79,6 +79,7 @@
                         'line_count' => 1,
                     ];
                     $lines = $receiptLines ?? collect([$receipt]);
+                    $billStatuses = $billStatuses ?? [];
                 @endphp
 
                 @if($lines->count() > 1 || $lines->contains(fn ($l) => $l->pathology_billing_id || $l->radiology_billing_id || $l->ipd_charge_id))
@@ -93,11 +94,15 @@
                                     <tr>
                                         <th>Type</th>
                                         <th>Note / Bill</th>
-                                        <th class="text-end">Amount (₹)</th>
+                                        <th class="text-end">Bill Net</th>
+                                        <th class="text-end">This receipt</th>
+                                        <th class="text-end">Paid</th>
+                                        <th class="text-end">Balance</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     @foreach($lines as $line)
+                                        @php $status = $billStatuses[$line->id] ?? null; @endphp
                                         <tr>
                                             <td>
                                                 @if($line->pathology_billing_id)
@@ -111,7 +116,10 @@
                                                 @endif
                                             </td>
                                             <td>{{ $line->note ?? '—' }}</td>
+                                            <td class="text-end">{{ $status ? number_format($status['net'], 2) : '—' }}</td>
                                             <td class="text-end">{{ number_format($line->amount ?? 0, 2) }}</td>
+                                            <td class="text-end">{{ $status ? number_format($status['paid'], 2) : '—' }}</td>
+                                            <td class="text-end">{{ $status ? number_format($status['balance'], 2) : '—' }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>

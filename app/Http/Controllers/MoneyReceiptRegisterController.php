@@ -280,6 +280,23 @@ class MoneyReceiptRegisterController extends Controller
                 }
             }
 
+            $billLabel = '-';
+            if ($t->pathology_billing_id) {
+                $billNet = (float) ($t->pathologyBilling->net_amount ?? 0);
+                $billLabel = 'PATB'.str_pad((string) $t->pathology_billing_id, 2, '0', STR_PAD_LEFT);
+                if ($billNet > 0 && abs((float) $t->amount) + 0.009 < $billNet) {
+                    $billLabel .= ' (Part payment)';
+                }
+            } elseif ($t->radiology_billing_id) {
+                $billNet = (float) ($t->radiologyBilling->net_amount ?? 0);
+                $billLabel = 'RADB'.str_pad((string) $t->radiology_billing_id, 2, '0', STR_PAD_LEFT);
+                if ($billNet > 0 && abs((float) $t->amount) + 0.009 < $billNet) {
+                    $billLabel .= ' (Part payment)';
+                }
+            } elseif (! empty($t->ipd_charge_id)) {
+                $billLabel = 'IPDC'.str_pad((string) $t->ipd_charge_id, 2, '0', STR_PAD_LEFT);
+            }
+
             $data[] = [
                 'admission_date'   => $admissionDate,
                 'admission_number' => $admissionNumber,
@@ -288,6 +305,7 @@ class MoneyReceiptRegisterController extends Controller
                 'receipt_date'     => $paymentDate ? $paymentDate->format('d/m/Y H:i') : '-',
                 'receipt_amount'   => (float) ($t->amount ?? 0),
                 'receipt_type'     => $t->receipt_type ?? '-',
+                'bill_label'       => $billLabel,
                 'payment_mode'     => $t->payment_mode ?? '-',
                 'bed_number'       => $bedNumber,
                 'username'         => $t->receiver->username ?? '-',
@@ -372,7 +390,7 @@ class MoneyReceiptRegisterController extends Controller
 
         $headers = [
             'Admission Date', 'Admission Number', 'Patient Name', 'Receipt Number',
-            'Receipt Date', 'Receipt Amount', 'Receipt Type', 'Payment/Receipt Mode', 'Bed Number',
+            'Receipt Date', 'Receipt Amount', 'Receipt Type', 'Bill', 'Payment/Receipt Mode', 'Bed Number',
             'Username (Entered By)',
         ];
         $col = 'A';
@@ -380,8 +398,8 @@ class MoneyReceiptRegisterController extends Controller
             $sheet->setCellValue($col . '1', $h);
             $col++;
         }
-        $sheet->getStyle('A1:J1')->getFont()->setBold(true);
-        $sheet->getStyle('A1:J1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle('A1:K1')->getFont()->setBold(true);
+        $sheet->getStyle('A1:K1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
         $rowNum = 2;
         foreach ($result['grouped'] as $date => $receiptTypes) {
@@ -399,9 +417,10 @@ class MoneyReceiptRegisterController extends Controller
                         $sheet->setCellValue('E' . $rowNum, $r['receipt_date']);
                         $sheet->setCellValue('F' . $rowNum, $r['receipt_amount']);
                         $sheet->setCellValue('G' . $rowNum, $r['receipt_type']);
-                        $sheet->setCellValue('H' . $rowNum, $r['payment_mode']);
-                        $sheet->setCellValue('I' . $rowNum, $r['bed_number']);
-                        $sheet->setCellValue('J' . $rowNum, $r['username']);
+                        $sheet->setCellValue('H' . $rowNum, $r['bill_label'] ?? '-');
+                        $sheet->setCellValue('I' . $rowNum, $r['payment_mode']);
+                        $sheet->setCellValue('J' . $rowNum, $r['bed_number']);
+                        $sheet->setCellValue('K' . $rowNum, $r['username']);
                         $rowNum++;
                     }
                 }

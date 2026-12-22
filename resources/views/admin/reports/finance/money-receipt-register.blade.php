@@ -76,6 +76,7 @@
                                 <th>Receipt Date</th>
                                 <th class="text-end">Receipt Amount</th>
                                 <th>Receipt Type</th>
+                                <th>Bill</th>
                                 <th>Payment/Receipt Mode</th>
                                 <th>Bed Number</th>
                                 <th>Username (Entered By)</th>
@@ -88,7 +89,7 @@
                                         @php $items = $categories[$category] ?? []; @endphp
                                         @if(count($items) > 0)
                                             <tr class="table-secondary">
-                                                <td colspan="10" class="fw-bold">
+                                                <td colspan="11" class="fw-bold">
                                                     {{ \Carbon\Carbon::parse($date)->format('d/m/Y') }} — {{ $receiptType }} — {{ $category }}
                                                 </td>
                                             </tr>
@@ -101,6 +102,7 @@
                                                 <td>{{ $r['receipt_date'] }}</td>
                                                 <td class="text-end">₹ {{ number_format($r['receipt_amount'], 2) }}</td>
                                                 <td>{{ $r['receipt_type'] }}</td>
+                                                <td>{{ $r['bill_label'] ?? '-' }}</td>
                                                 <td>{{ $r['payment_mode'] }}</td>
                                                 <td>{{ $r['bed_number'] }}</td>
                                                 <td>{{ $r['username'] }}</td>
@@ -111,7 +113,7 @@
                                 @endforeach
                             @empty
                                 <tr>
-                                    <td colspan="10" class="text-center text-muted py-4">No money receipts found for the selected date range.</td>
+                                    <td colspan="11" class="text-center text-muted py-4">No money receipts found for the selected date range.</td>
                                 </tr>
                             @endforelse
                         </tbody>

@@ -177,6 +177,7 @@
                                             <th class="text-end">Net</th>
                                             <th class="text-end">Paid</th>
                                             <th class="text-end">Balance</th>
+                                            <th class="text-end" style="width: 130px;">Pay Amount</th>
                                         </tr>
                                     </thead>
                                     <tbody id="selectableBillsBody"></tbody>
@@ -184,7 +185,7 @@
                             </div>
                             <div class="px-3 py-2 border-top small text-muted d-flex justify-content-between">
                                 <span id="selectableBillsSummary">No bills selected</span>
-                                <span>Amount will auto-fill from selected balances (editable).</span>
+                                <span>Pathology / radiology pay amount can be partial. IPD charges stay at full balance.</span>
                             </div>
                         </div>
                     </div>
@@ -793,7 +794,9 @@ document.addEventListener('DOMContentLoaded', function() {
         const checked = selectableBillsBody.querySelectorAll('input.bill-select-cb:checked');
         let total = 0;
         checked.forEach(function(cb) {
-            total += parseFloat(cb.getAttribute('data-amount')) || 0;
+            const input = cb.closest('tr') ? cb.closest('tr').querySelector('input.bill-pay-amount') : null;
+            const lineAmount = input ? (parseFloat(input.value) || 0) : (parseFloat(cb.getAttribute('data-amount')) || 0);
+            total += lineAmount;
         });
         if (selectableBillsSummary) {
             selectableBillsSummary.textContent = checked.length
@@ -802,6 +805,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         if (checked.length > 0) {
             amountInput.value = total.toFixed(2);
+            amountInput.readOnly = true;
             amountLockedFromBills = true;
             if (typeof updateFinalAmountDisplay === 'function') {
                 updateFinalAmountDisplay();
@@ -814,6 +818,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         } else if (amountLockedFromBills) {
             amountLockedFromBills = false;
+            amountInput.readOnly = false;
         }
     }
 
@@ -845,6 +850,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const tip = amt <= 0
                 ? (refund ? 'Nothing to refund on this bill' : 'Already fully paid')
                 : '';
+            const partial = bill.type === 'pathology' || bill.type === 'radiology';
+            const readonly = partial ? '' : 'readonly';
             return '<tr title="' + tip + '">' +
                 '<td><input type="checkbox" class="form-check-input bill-select-cb" name="selected_bill_keys[]" value="' +
                     bill.key + '" data-amount="' + amt.toFixed(2) + '" ' + disabled + '></td>' +
@@ -856,13 +863,41 @@ document.addEventListener('DOMContentLoaded', function() {
                 '<td class="text-end">' + moneyFmt(bill.net_amount) + '</td>' +
                 '<td class="text-end">' + moneyFmt(bill.paid_amount) + '</td>' +
                 '<td class="text-end fw-semibold">' + moneyFmt(bill.balance) + '</td>' +
+                '<td class="text-end"><input type="number" step="0.01" min="0.01" max="' + amt.toFixed(2) + '" class="form-control form-control-sm text-end bill-pay-amount" name="selected_bill_amounts[' + bill.key + ']" value="' + amt.toFixed(2) + '" ' + readonly + ' disabled></td>' +
                 '</tr>';
         }).join('');
 
         selectableBillsBody.querySelectorAll('input.bill-select-cb').forEach(function(cb) {
-            cb.addEventListener('change', updateSelectedBillsAmount);
+            cb.addEventListener('change', function() {
+                syncBillPayInput(cb);
+                updateSelectedBillsAmount();
+            });
+        });
+        selectableBillsBody.querySelectorAll('input.bill-pay-amount').forEach(function(input) {
+            input.addEventListener('input', updateSelectedBillsAmount);
+            input.addEventListener('change', function() {
+                clampBillPayInput(input);
+                updateSelectedBillsAmount();
+            });
         });
         updateSelectedBillsAmount();
+    }
+
+    function syncBillPayInput(cb) {
+        const input = cb.closest('tr') ? cb.closest('tr').querySelector('input.bill-pay-amount') : null;
+        if (!input) return;
+        input.disabled = !cb.checked || cb.disabled;
+        if (cb.checked && (!input.value || parseFloat(input.value) <= 0)) {
+            input.value = (parseFloat(cb.getAttribute('data-amount')) || 0).toFixed(2);
+        }
+    }
+
+    function clampBillPayInput(input) {
+        const max = parseFloat(input.getAttribute('max')) || 0;
+        let value = parseFloat(input.value) || 0;
+        if (value > max) value = max;
+        if (value < 0) value = 0;
+        input.value = value.toFixed(2);
     }
 
     function loadSelectableBills() {
@@ -904,6 +939,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const on = selectAllBills.checked;
             selectableBillsBody.querySelectorAll('input.bill-select-cb:not(:disabled)').forEach(function(cb) {
                 cb.checked = on;
+                syncBillPayInput(cb);
             });
             updateSelectedBillsAmount();
         });
