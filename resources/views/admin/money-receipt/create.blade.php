@@ -183,6 +183,7 @@
                                     <tbody id="selectableBillsBody"></tbody>
                                 </table>
                             </div>
+                            <div id="billTestsPanel" class="p-3 border-top" style="display:none;"></div>
                             <div class="px-3 py-2 border-top small text-muted d-flex justify-content-between">
                                 <span id="selectableBillsSummary">No bills selected</span>
                                 <span>Pathology / radiology pay amount can be partial. IPD charges stay at full balance.</span>
@@ -782,6 +783,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function selectableAmountForRow(bill) {
         if (isRefundReceipt()) {
+            if (bill.has_cancelled_tests) {
+                return parseFloat(bill.refundable_amount) || 0;
+            }
             // Refund only against amount already receipted for this bill.
             return parseFloat(bill.paid_amount) || 0;
         }
@@ -871,6 +875,7 @@ document.addEventListener('DOMContentLoaded', function() {
             cb.addEventListener('change', function() {
                 syncBillPayInput(cb);
                 updateSelectedBillsAmount();
+                loadBillTests(cb);
             });
         });
         selectableBillsBody.querySelectorAll('input.bill-pay-amount').forEach(function(input) {
@@ -898,6 +903,58 @@ document.addEventListener('DOMContentLoaded', function() {
         if (value > max) value = max;
         if (value < 0) value = 0;
         input.value = value.toFixed(2);
+    }
+
+    function loadBillTests(cb) {
+        const panel = document.getElementById('billTestsPanel');
+        if (!panel || !cb.checked) return;
+        const key = cb.value || '';
+        const parts = key.split(':');
+        if (parts.length !== 2 || (parts[0] !== 'pathology' && parts[0] !== 'radiology')) return;
+        panel.style.display = 'block';
+        panel.innerHTML = 'Loading tests…';
+        fetch('{{ route("money-receipt.api.bill-tests") }}?type=' + encodeURIComponent(parts[0]) + '&bill_id=' + encodeURIComponent(parts[1]))
+            .then(function(r) { return r.json(); })
+            .then(function(payload) {
+                const data = payload.data || {};
+                const rows = (data.tests || []).map(function(test) {
+                    const cancelled = !!test.cancelled;
+                    const action = cancelled
+                        ? '<span class="badge bg-danger">Cancelled</span>'
+                        : (test.report_generated
+                            ? '<span class="text-muted small">Report generated</span>'
+                            : '<button type="button" class="btn btn-sm btn-outline-danger cancel-bill-test" data-type="' + parts[0] + '" data-report="' + test.report_id + '">Cancel test</button>');
+                    return '<tr style="' + (cancelled ? 'background:#f8d7da;' : '') + '"><td>' + (test.name || '') + '</td><td class="text-end">' + moneyFmt(test.amount) + '</td><td>' + action + '</td></tr>';
+                }).join('');
+                panel.innerHTML = '<div class="d-flex justify-content-between mb-2"><strong>Bill tests</strong><span>Refundable after cancel: ' + moneyFmt(data.refundable_amount || 0) + '</span></div>' +
+                    '<table class="table table-sm mb-0"><thead><tr><th>Test</th><th class="text-end">Amount</th><th>Cancel</th></tr></thead><tbody>' + rows + '</tbody></table>';
+                panel.querySelectorAll('.cancel-bill-test').forEach(function(btn) {
+                    btn.addEventListener('click', function() {
+                        if (!confirm('Cancel this test? Cancel cannot be undone.')) return;
+                        const type = btn.getAttribute('data-type');
+                        const reportId = btn.getAttribute('data-report');
+                        const url = type === 'radiology'
+                            ? '{{ url("radiology/billing/reports") }}/' + reportId + '/cancel'
+                            : '{{ url("pathology/billing/reports") }}/' + reportId + '/cancel';
+                        fetch(url, {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            }
+                        }).then(function(r) { return r.json().then(function(body) { return { ok: r.ok, body: body }; }); })
+                        .then(function(result) {
+                            if (!result.ok) {
+                                alert((result.body && result.body.message) || 'Unable to cancel test.');
+                                return;
+                            }
+                            loadSelectableBills();
+                        }).catch(function() { alert('Unable to cancel test.'); });
+                    });
+                });
+            })
+            .catch(function() { panel.innerHTML = 'Unable to load bill tests.'; });
     }
 
     function loadSelectableBills() {

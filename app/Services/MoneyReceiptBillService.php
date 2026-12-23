@@ -80,6 +80,9 @@ class MoneyReceiptBillService
             $limit = $forRefund
                 ? (float) ($row['paid_amount'] ?? 0)
                 : (float) ($row['balance'] ?? 0);
+            if ($forRefund && ! empty($row['has_cancelled_tests'])) {
+                $limit = min($limit, (float) ($row['refundable_amount'] ?? 0));
+            }
             if ($limit <= 0) {
                 continue;
             }
@@ -104,6 +107,15 @@ class MoneyReceiptBillService
                     ($row['bill_no'] ?? $key).' cannot '.$verb.' '.number_format($requested, 2)
                     .'. Maximum is '.number_format($limit, 2).'.'
                 );
+            }
+
+            if ($forRefund && ! empty($row['has_cancelled_tests'])) {
+                $refundable = (float) ($row['refundable_amount'] ?? 0);
+                if ($requested - $refundable > 0.009) {
+                    throw new InvalidArgumentException(
+                        ($row['bill_no'] ?? $key).' refund cannot exceed the cancelled test amount of '.number_format($refundable, 2).'.'
+                    );
+                }
             }
 
             $resolved[] = [
@@ -284,7 +296,7 @@ class MoneyReceiptBillService
                 foreach ($reports as $report) {
                     $test = $report->pathology;
                     $items[] = [
-                        'name' => $test->test_name ?? ($report->report_name ?: 'Pathology test'),
+                        'name' => ($test->test_name ?? ($report->report_name ?: 'Pathology test')).(! empty($report->is_cancelled) ? ' (CANCELLED)' : ''),
                         'code' => $test->short_name ?: '-',
                         'delivery' => $this->deliveryDate($report->reporting_date, $report->collection_date, $billDate, $test->report_days ?? 0),
                         'amount' => (float) ($report->apply_charge ?? 0),
@@ -311,7 +323,7 @@ class MoneyReceiptBillService
                 foreach ($reports as $report) {
                     $test = $report->radiology;
                     $items[] = [
-                        'name' => $test->test_name ?? ($report->report_name ?: 'Radiology test'),
+                        'name' => ($test->test_name ?? ($report->report_name ?: 'Radiology test')).(! empty($report->is_cancelled) ? ' (CANCELLED)' : ''),
                         'code' => $test->short_name ?: '-',
                         'delivery' => $this->deliveryDate($report->reporting_date, $report->collection_date, $billDate, $test->report_days ?? 0),
                         'amount' => (float) ($report->apply_charge ?? 0),
@@ -439,6 +451,8 @@ class MoneyReceiptBillService
                 'balance' => $balance,
                 'case_reference_id' => $bill->case_reference_id,
                 'receipt_type_hint' => $ipd ? 'IPD Pathology' : 'OPD Pathology',
+                'has_cancelled_tests' => $bill->reports->contains(fn ($r) => ! empty($r->is_cancelled)),
+                'refundable_amount' => app(TestCancelService::class)->refundableForBill('pathology', (int) $bill->id),
             ];
         });
     }
@@ -508,6 +522,8 @@ class MoneyReceiptBillService
                 'balance' => $balance,
                 'case_reference_id' => $bill->case_reference_id,
                 'receipt_type_hint' => $ipd ? 'IPD Radiology' : 'OPD Radiology',
+                'has_cancelled_tests' => $bill->reports->contains(fn ($r) => ! empty($r->is_cancelled)),
+                'refundable_amount' => app(TestCancelService::class)->refundableForBill('radiology', (int) $bill->id),
             ];
         });
     }

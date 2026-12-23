@@ -113,9 +113,13 @@
                                     </thead>
                                     <tbody id="testTableBody">
                                         @foreach($bill->reports as $index => $report)
-                                        <tr class="test-row">
+                                        <tr class="test-row" @if(!empty($report->is_cancelled)) style="background:#f8d7da;" @endif>
                                             <td>
                                                 <input type="hidden" name="tests[{{ $index }}][report_id]" class="report_id" value="{{ $report->id }}">
+                                                @if(!empty($report->is_cancelled))
+                                                    <span class="badge bg-danger">Cancelled</span>
+                                                    <input type="hidden" name="tests[{{ $index }}][is_cancelled]" value="1">
+                                                @endif
                                                 <select name="tests[{{ $index }}][radiology_id]" class="form-select test_name" required>
                                                     <option value="">Select Test</option>
                                                     @if(isset($tests) && count($tests) > 0)
@@ -149,9 +153,14 @@
                                                 <input type="number" name="tests[{{ $index }}][amount]" class="form-control test_amount" value="{{ $report->apply_charge ?? 0 }}" step="0.01" min="0">
                                             </td>
                                             <td>
-                                                <button type="button" class="btn btn-sm btn-danger remove-row">
-                                                    <i class="ti ti-trash"></i>
-                                                </button>
+                                                @if(!empty($report->is_cancelled))
+                                                    <span class="badge bg-danger">Cancelled</span>
+                                                @else
+                                                    <label class="small d-block"><input type="checkbox" name="tests[{{ $index }}][is_cancelled]" value="1" class="cancel-test-cb"> Cancel</label>
+                                                    <button type="button" class="btn btn-sm btn-danger remove-row">
+                                                        <i class="ti ti-trash"></i>
+                                                    </button>
+                                                @endif
                                             </td>
                                         </tr>
                                         @endforeach
@@ -784,6 +793,7 @@ function calculateTotals() {
     let totalTax = 0;
     
     $('.test-row').each(function() {
+        if ($(this).find('.cancel-test-cb').is(':checked') || $(this).find('input[name*="[is_cancelled]"][type="hidden"]').length) return;
         const amount = parseFloat($(this).find('.test_amount').val()) || 0;
         const taxPercent = parseFloat($(this).find('.tax_percentage').val()) || 0;
         const tax = (amount * taxPercent) / 100;

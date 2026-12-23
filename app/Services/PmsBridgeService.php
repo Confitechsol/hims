@@ -543,5 +543,82 @@ class PmsBridgeService
             return ['success' => false, 'message' => $e->getMessage(), 'data' => null];
         }
     }
+
+    /**
+     * Ask PMS whether a HIMS pathology test can still be cancelled.
+     *
+     * @return array{success:bool,message:string,data:mixed}
+     */
+    public function pathologyCancelStatus(string $externalOrderId, string $externalTestId): array
+    {
+        return $this->postCancelBridge('cancel-status', [
+            'external_system' => 'HIMS',
+            'external_order_id' => $externalOrderId,
+            'external_test_id' => $externalTestId,
+        ]);
+    }
+
+    /**
+     * Mark the matching PMS order item cancelled so report entry stays blocked.
+     *
+     * @return array{success:bool,message:string,data:mixed}
+     */
+    public function cancelPathologyTest(string $externalOrderId, string $externalTestId, string $reason): array
+    {
+        return $this->postCancelBridge('cancel-test', [
+            'external_system' => 'HIMS',
+            'external_order_id' => $externalOrderId,
+            'external_test_id' => $externalTestId,
+            'cancel_reason' => $reason,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{success:bool,message:string,data:mixed}
+     */
+    private function postCancelBridge(string $action, array $payload): array
+    {
+        try {
+            $baseUrl = rtrim((string) config('services.pms.base_url', env('PMS_BASE_URL')), '/');
+            $token = (string) config('services.pms.token', env('PMS_BRIDGE_TOKEN'));
+            if ($baseUrl === '') {
+                return ['success' => false, 'message' => 'PMS base URL is not configured.', 'data' => null];
+            }
+
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->timeout(20)
+                ->post($baseUrl.'/api/bridge/hims/'.$action, $payload);
+
+            $body = $response->json();
+            if ($response->status() === 404 && is_array($body) && ($body['code'] ?? '') === 'order_not_found') {
+                return ['success' => true, 'message' => 'No PMS order found for this test.', 'data' => ['report_generated' => false, 'skipped' => true]];
+            }
+            if (! $response->successful()) {
+                $message = is_array($body) ? (string) ($body['message'] ?? '') : '';
+
+                return [
+                    'success' => false,
+                    'message' => $message !== '' ? $message : 'PMS returned HTTP '.$response->status(),
+                    'data' => $body,
+                ];
+            }
+
+            return [
+                'success' => true,
+                'message' => is_array($body) ? (string) ($body['message'] ?? 'OK') : 'OK',
+                'data' => is_array($body) ? ($body['data'] ?? $body) : null,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('PMS cancel bridge failed', [
+                'action' => $action,
+                'payload' => $payload,
+                'error' => $e->getMessage(),
+            ]);
+
+            return ['success' => false, 'message' => 'PMS is unreachable. Test was not cancelled.', 'data' => null];
+        }
+    }
 }
 

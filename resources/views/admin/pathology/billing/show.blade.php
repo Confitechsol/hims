@@ -347,9 +347,14 @@
                                 </thead>
                                 <tbody>
                                     @foreach($bill->reports as $index => $report)
-                                    <tr>
+                                    <tr @if(!empty($report->is_cancelled)) style="background:#f8d7da;" @endif>
                                         <td>{{ $index + 1 }}</td>
-                                        <td>{{ $report->pathology->test_name ?? '-' }}</td>
+                                        <td>
+                                            {{ $report->pathology->test_name ?? '-' }}
+                                            @if(!empty($report->is_cancelled))
+                                                <span class="badge bg-danger">Cancelled</span>
+                                            @endif
+                                        </td>
                                         <td>{{ $report->pathology->report_days ?? '-' }}</td>
                                         <td>{{ $report->reporting_date ? date('m/d/Y', strtotime($report->reporting_date)) : '-' }}</td>
                                         <td>{{ number_format($report->tax_percentage ?? 0, 2) }}%</td>

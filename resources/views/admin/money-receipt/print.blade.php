@@ -405,6 +405,28 @@
                     $finalAmount = max(0, $amount - $discount - $tds);
                     $printLines = $receiptLines ?? collect();
                 @endphp
+                @php
+                    $cancelledPrintTests = [];
+                    foreach ($printLines as $printLine) {
+                        if ($printLine->pathology_billing_id) {
+                            foreach (\App\Models\PathologyReport::with('pathology')->where('pathology_bill_id', $printLine->pathology_billing_id)->where('is_cancelled', 1)->get() as $cancelledReport) {
+                                $cancelledPrintTests[] = ($cancelledReport->pathology->test_name ?? 'Pathology test').' — Rs. '.number_format((float) $cancelledReport->apply_charge, 2);
+                            }
+                        } elseif ($printLine->radiology_billing_id) {
+                            foreach (\App\Models\RadiologyReport::with('radiology')->where('radiology_bill_id', $printLine->radiology_billing_id)->where('is_cancelled', 1)->get() as $cancelledReport) {
+                                $cancelledPrintTests[] = ($cancelledReport->radiology->test_name ?? 'Radiology test').' — Rs. '.number_format((float) $cancelledReport->apply_charge, 2);
+                            }
+                        }
+                    }
+                @endphp
+                @if(!empty($cancelledPrintTests))
+                <div style="margin-bottom:8px; font-size:9px; background:#f8d7da; padding:6px;">
+                    <strong>Cancelled tests:</strong>
+                    @foreach($cancelledPrintTests as $cancelledPrintTest)
+                        <div>{{ $cancelledPrintTest }}</div>
+                    @endforeach
+                </div>
+                @endif
                 @if($printLines->count() > 1)
                 <div style="margin-bottom:8px; font-size:9px;">
                     <strong>Linked bills:</strong>

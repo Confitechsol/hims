@@ -116,6 +116,19 @@
                                             </option>
                                         @endforeach
                                     </select>
+                                    @php
+                                        $opdCaseIds = array_values(array_filter([$prescription->id, $prescription->opd_id]));
+                                        $cancelledOpdPath = \App\Models\PathologyReport::where('is_cancelled', 1)
+                                            ->whereIn('pathology_bill_id', \App\Models\PathologyBilling::whereIn('case_reference_id', $opdCaseIds)->pluck('id'))
+                                            ->with('pathology')
+                                            ->get();
+                                    @endphp
+                                    @foreach($cancelledOpdPath as $cancelledReport)
+                                        <div class="mt-1 p-1" style="background:#f8d7da;">
+                                            {{ $cancelledReport->pathology->test_name ?? 'Pathology test' }}
+                                            <span class="badge bg-danger">Cancelled</span>
+                                        </div>
+                                    @endforeach
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label">Radiology Tests</label>

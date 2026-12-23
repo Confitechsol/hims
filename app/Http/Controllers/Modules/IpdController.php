@@ -1260,6 +1260,7 @@ class IpdController extends Controller
                     'id'    => $t->pathology_id,
                     'name'  => $path ? ($path->test_name . ($path->short_name ? ' (' . $path->short_name . ')' : '')) : 'ID ' . $t->pathology_id,
                     'notes' => $t->notes ?? '',
+                    'cancelled' => ! empty($t->is_cancelled),
                 ];
             }
             if ($t->radiology_id) {
@@ -1268,6 +1269,7 @@ class IpdController extends Controller
                     'id'    => $t->radiology_id,
                     'name'  => $rad ? ($rad->test_name . ($rad->short_name ? ' (' . $rad->short_name . ')' : '')) : 'ID ' . $t->radiology_id,
                     'notes' => $t->notes ?? '',
+                    'cancelled' => ! empty($t->is_cancelled),
                 ];
             }
         }
@@ -1481,6 +1483,9 @@ class IpdController extends Controller
                     $keptNow = $pathologyKept[$pid] ?? 0;
                     if ($keptNow < $maxKeep) {
                         $pathologyKept[$pid] = $keptNow + 1;
+                    } elseif (! empty($test->is_cancelled)) {
+                        // Cancelled tests stay on the prescription for the customer record.
+                        $pathologyKept[$pid] = $keptNow + 1;
                     } else {
                         $this->removePrescriptionTestFromBilling($test);
                         $test->delete();
@@ -1493,6 +1498,8 @@ class IpdController extends Controller
                     $maxKeep = $newRadiologyCounts[$rid] ?? 0;
                     $keptNow = $radiologyKept[$rid] ?? 0;
                     if ($keptNow < $maxKeep) {
+                        $radiologyKept[$rid] = $keptNow + 1;
+                    } elseif (! empty($test->is_cancelled)) {
                         $radiologyKept[$rid] = $keptNow + 1;
                     } else {
                         $this->removePrescriptionTestFromBilling($test);

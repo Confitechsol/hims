@@ -211,7 +211,7 @@
             @forelse($items as $index => $item)
                 <tr>
                     <td>{{ $index + 1 }}</td>
-                    <td>{{ $item['name'] }}</td>
+                    <td @if(str_contains($item['name'], 'CANCELLED')) style="background:#f8d7da;" @endif>{{ $item['name'] }}</td>
                     <td>{{ $item['code'] ?: '-' }}</td>
                     <td>{{ $item['delivery'] ?: '-' }}</td>
                     <td class="amount">{{ number_format((float) $item['amount'], 2) }}</td>

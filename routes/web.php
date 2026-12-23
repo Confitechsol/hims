@@ -700,6 +700,9 @@ Route::get('/api/money-receipt/ipd-details/{id}', [App\Http\Controllers\MoneyRec
 Route::get('/api/money-receipt/next-receipt-no', [App\Http\Controllers\MoneyReceiptController::class, 'getNextReceiptNo'])->name('money-receipt.api.next-receipt-no');
 Route::get('/api/money-receipt/case-prescription-no', [App\Http\Controllers\MoneyReceiptController::class, 'getCasePrescriptionNo'])->name('money-receipt.api.case-prescription-no');
 Route::get('/api/money-receipt/selectable-bills', [App\Http\Controllers\MoneyReceiptController::class, 'getSelectableBills'])->name('money-receipt.api.selectable-bills');
+Route::get('/api/money-receipt/bill-tests', [App\Http\Controllers\TestCancelController::class, 'billTests'])->name('money-receipt.api.bill-tests');
+Route::post('/pathology/billing/reports/{reportId}/cancel', [App\Http\Controllers\TestCancelController::class, 'cancelPathology'])->name('pathology.billing.report-cancel');
+Route::post('/radiology/billing/reports/{reportId}/cancel', [App\Http\Controllers\TestCancelController::class, 'cancelRadiology'])->name('radiology.billing.report-cancel');
 Route::get('/getNurses', [IpdController::class, 'getNurses'])->name('getNurses');
 Route::get('/getIpdById/{id}', [IpdController::class, 'getIpdById'])->name('getIpdById');
 Route::get('/getIpdMedicineById/{id}', [IpdController::class, 'getIpdMedicineById'])->name('getIpdMedicineById');

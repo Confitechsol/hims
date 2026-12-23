@@ -104,6 +104,7 @@ class PathologyBillingController extends Controller
             'tests.*.report_date' => 'required|date',
             'tests.*.tax_percentage' => 'nullable|numeric|min:0',
             'tests.*.amount' => 'required|numeric|min:0',
+            'tests.*.is_cancelled' => 'nullable|boolean',
         ]);
 
         try {
@@ -161,7 +162,7 @@ class PathologyBillingController extends Controller
                     }
                 }
                 
-                PathologyReport::create([
+                $created = PathologyReport::create([
                     'pathology_bill_id' => $bill->id,
                     'pathology_id' => $test['pathology_id'],
                     'ipd_prescription_test_id' => $prescriptionTestInstance?->id,
@@ -172,7 +173,12 @@ class PathologyBillingController extends Controller
                     'apply_charge' => $test['amount'],
                     'customer_type' => $customerType,
                 ]);
+                if (! empty($test['is_cancelled'])) {
+                    app(\App\Services\TestCancelService::class)->cancelPathologyReport((int) $created->id);
+                }
             }
+
+            app(\App\Services\TestCancelService::class)->recalculatePathologyBill((int) $bill->id);
 
             DB::commit();
 
@@ -380,6 +386,7 @@ class PathologyBillingController extends Controller
             'tests.*.report_date' => 'required|date',
             'tests.*.tax_percentage' => 'nullable|numeric|min:0',
             'tests.*.amount' => 'required|numeric|min:0',
+            'tests.*.is_cancelled' => 'nullable|boolean',
         ]);
 
         try {
@@ -459,12 +466,23 @@ class PathologyBillingController extends Controller
                     $report = PathologyReport::create($values);
                 }
                 $retainedReportIds[] = $report->id;
+                if (! empty($test['is_cancelled'])) {
+                    app(\App\Services\TestCancelService::class)->cancelPathologyReport((int) $report->id);
+                }
             }
 
-            // Rows explicitly removed in the edit UI should be removed from this bill.
+            // Cancelled tests stay on the bill. Other removed rows can still be deleted.
+            $cancelledIds = PathologyReport::where('pathology_bill_id', $bill->id)
+                ->where('is_cancelled', 1)
+                ->pluck('id')
+                ->all();
+            $retainedReportIds = array_values(array_unique(array_merge($retainedReportIds, $cancelledIds)));
+
             PathologyReport::where('pathology_bill_id', $bill->id)
                 ->whereNotIn('id', $retainedReportIds)
                 ->delete();
+
+            app(\App\Services\TestCancelService::class)->recalculatePathologyBill((int) $bill->id);
 
             DB::commit();
 

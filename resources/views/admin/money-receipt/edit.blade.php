@@ -232,6 +232,37 @@
                             <div class="px-3 py-2 small text-muted border-top">
                                 Pathology and radiology amounts can be edited up to the remaining bill limit. IPD charge lines stay at the amount already receipted. Bill links cannot be changed here.
                             </div>
+                            <div class="p-3">
+                                <strong>Cancel a test</strong>
+                                <div class="small text-muted mb-2">Cancel is final. If money was already collected, create a Refund receipt for the cancelled test amount.</div>
+                                @foreach($editLines as $line)
+                                    @if($line->pathology_billing_id || $line->radiology_billing_id)
+                                        @php
+                                            $cancelType = $line->pathology_billing_id ? 'pathology' : 'radiology';
+                                            $cancelBillId = $line->pathology_billing_id ?: $line->radiology_billing_id;
+                                            $cancelSummary = app(\App\Services\TestCancelService::class)->billSummary($cancelType, (int) $cancelBillId);
+                                        @endphp
+                                        @foreach($cancelSummary['tests'] as $cancelTest)
+                                            <div class="d-flex justify-content-between align-items-center border-bottom py-1" @if(!empty($cancelTest['cancelled'])) style="background:#f8d7da;" @endif>
+                                                <span>{{ $cancelTest['name'] }} — ₹ {{ number_format($cancelTest['amount'], 2) }}</span>
+                                                @if(!empty($cancelTest['cancelled']))
+                                                    <span class="badge bg-danger">Cancelled</span>
+                                                @elseif(!empty($cancelTest['report_generated']))
+                                                    <span class="small text-muted">Report generated</span>
+                                                @else
+                                                    <form method="POST" action="{{ $cancelType === 'radiology' ? route('radiology.billing.report-cancel', $cancelTest['report_id']) : route('pathology.billing.report-cancel', $cancelTest['report_id']) }}" onsubmit="return confirm('Cancel this test? Cancel cannot be undone.');">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-sm btn-outline-danger">Cancel test</button>
+                                                    </form>
+                                                @endif
+                                            </div>
+                                        @endforeach
+                                        @if(($cancelSummary['refundable_amount'] ?? 0) > 0)
+                                            <div class="small mt-1">Refundable amount: ₹ {{ number_format($cancelSummary['refundable_amount'], 2) }}</div>
+                                        @endif
+                                    @endif
+                                @endforeach
+                            </div>
                         </div>
                     </div>
                     @endif

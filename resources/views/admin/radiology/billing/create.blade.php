@@ -141,6 +141,7 @@
                                                 <input type="number" name="tests[0][amount]" class="form-control test_amount" step="0.01" min="0">
                                             </td>
                                             <td>
+                                                <label class="small d-block"><input type="checkbox" name="tests[0][is_cancelled]" value="1" class="cancel-test-cb"> Cancel</label>
                                                 <button type="button" class="btn btn-sm btn-danger remove-row">
                                                     <i class="ti ti-trash"></i>
                                                 </button>
@@ -451,9 +452,11 @@ document.addEventListener('DOMContentLoaded', function() {
         let totalAmount = 0;
         let totalTax = 0;
         
-        document.querySelectorAll('.test_amount').forEach(input => {
-            const amount = parseFloat(input.value) || 0;
-            totalAmount += amount;
+        document.querySelectorAll('.test-row').forEach(row => {
+            const cancel = row.querySelector('.cancel-test-cb');
+            if (cancel && cancel.checked) return;
+            const input = row.querySelector('.test_amount');
+            totalAmount += parseFloat(input && input.value) || 0;
         });
         
         document.querySelectorAll('.tax_percentage').forEach((input, index) => {

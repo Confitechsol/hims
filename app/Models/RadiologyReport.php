@@ -45,6 +45,15 @@ class RadiologyReport extends Model
         'radio_doc_path',
         'collection_by',
         'approved_by',
+        'is_cancelled',
+        'cancelled_at',
+        'cancelled_by',
+        'cancel_reason',
+    ];
+
+    protected $casts = [
+        'is_cancelled' => 'boolean',
+        'cancelled_at' => 'datetime',
     ];
 
     // Relationships

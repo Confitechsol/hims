@@ -21,6 +21,15 @@ class IpdPrescriptionTest extends Model
         'test_date',
         'prescription_time',
         'notes',
+        'is_cancelled',
+        'cancelled_at',
+        'cancelled_by',
+        'cancel_reason',
+    ];
+
+    protected $casts = [
+        'is_cancelled' => 'boolean',
+        'cancelled_at' => 'datetime',
     ];
 
     /**

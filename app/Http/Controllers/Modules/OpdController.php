@@ -997,6 +997,17 @@ class OpdController extends Controller
         $findings         = array_filter($request->input('findings', []));
         $pathology_ids    = array_filter($request->input('pathology', []));
         $radiology_ids    = array_filter($request->input('radiology', []));
+        $caseIds = array_values(array_filter([$prescription->id, $prescription->opd_id]));
+        $cancelledPathIds = \App\Models\PathologyReport::where('is_cancelled', 1)
+            ->whereIn('pathology_bill_id', \App\Models\PathologyBilling::whereIn('case_reference_id', $caseIds)->pluck('id'))
+            ->pluck('pathology_id')
+            ->all();
+        $cancelledRadIds = \App\Models\RadiologyReport::where('is_cancelled', 1)
+            ->whereIn('radiology_bill_id', \App\Models\RadiologyBilling::whereIn('case_reference_id', $caseIds)->pluck('id'))
+            ->pluck('radiology_id')
+            ->all();
+        $pathology_ids = array_values(array_unique(array_merge($pathology_ids, $cancelledPathIds)));
+        $radiology_ids = array_values(array_unique(array_merge($radiology_ids, $cancelledRadIds)));
         $notification_to  = array_filter($request->input('visible', []));
         $implodedFindingTypes = implode(", ", $findingTypes);
         $implodedFindings     = implode(", ", $findings);

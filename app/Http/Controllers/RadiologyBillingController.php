@@ -102,6 +102,7 @@ class RadiologyBillingController extends Controller
             'tests.*.report_date' => 'required|date',
             'tests.*.tax_percentage' => 'nullable|numeric|min:0',
             'tests.*.amount' => 'required|numeric|min:0',
+            'tests.*.is_cancelled' => 'nullable|boolean',
         ]);
 
         try {
@@ -164,7 +165,7 @@ class RadiologyBillingController extends Controller
                     }
                 }
                 
-                RadiologyReport::create([
+                $created = RadiologyReport::create([
                     'radiology_bill_id' => $bill->id,
                     'radiology_id' => $test['radiology_id'],
                     'ipd_prescription_test_id' => $prescriptionTestInstance?->id,
@@ -177,7 +178,12 @@ class RadiologyBillingController extends Controller
                     'consultant_doctor' => $truncatedDoctorName,
                     'radiology_center' => '', // Required field, set to empty string
                 ]);
+                if (! empty($test['is_cancelled'])) {
+                    app(\App\Services\TestCancelService::class)->cancelRadiologyReport((int) $created->id);
+                }
             }
+
+            app(\App\Services\TestCancelService::class)->recalculateRadiologyBill((int) $bill->id);
 
             DB::commit();
 
@@ -331,6 +337,7 @@ class RadiologyBillingController extends Controller
             'tests.*.report_date' => 'required|date',
             'tests.*.tax_percentage' => 'nullable|numeric|min:0',
             'tests.*.amount' => 'required|numeric|min:0',
+            'tests.*.is_cancelled' => 'nullable|boolean',
         ]);
 
         try {
@@ -420,11 +427,22 @@ class RadiologyBillingController extends Controller
                     $report = RadiologyReport::create($values);
                 }
                 $retainedReportIds[] = $report->id;
+                if (! empty($test['is_cancelled'])) {
+                    app(\App\Services\TestCancelService::class)->cancelRadiologyReport((int) $report->id);
+                }
             }
+
+            $cancelledIds = RadiologyReport::where('radiology_bill_id', $bill->id)
+                ->where('is_cancelled', 1)
+                ->pluck('id')
+                ->all();
+            $retainedReportIds = array_values(array_unique(array_merge($retainedReportIds, $cancelledIds)));
 
             RadiologyReport::where('radiology_bill_id', $bill->id)
                 ->whereNotIn('id', $retainedReportIds)
                 ->delete();
+
+            app(\App\Services\TestCancelService::class)->recalculateRadiologyBill((int) $bill->id);
 
             DB::commit();
 

@@ -400,12 +400,14 @@ document.addEventListener('DOMContentLoaded', function() {
             currentCount[item.id] = (currentCount[item.id] || 0) + 1;
             var row = document.createElement('div');
             row.className = 'selected-test-row';
+            if (item.cancelled) row.style.background = '#f8d7da';
             row.setAttribute('data-idx', idx);
             row.innerHTML = '<span class="test-name-badge">' + (item.name || '') + '</span>' +
                 '<span class="' + instanceBadgeClassEdit(currentCount[item.id]) + '">' + instanceLabelEdit(currentCount[item.id]) + '</span>' +
+                (item.cancelled ? '<span class="badge bg-danger">Cancelled</span>' : '') +
                 '<input type="text" class="notes-input" placeholder="Notes (optional)" data-idx="' + idx + '" value="' + (item.notes || '').replace(/"/g, '&quot;') + '">' +
-                '<button type="button" class="btn-add-again" data-idx="' + idx + '">Add Again</button>' +
-                '<button type="button" class="btn-remove-test" data-idx="' + idx + '">Remove</button>';
+                (item.cancelled ? '' : '<button type="button" class="btn-add-again" data-idx="' + idx + '">Add Again</button>' +
+                '<button type="button" class="btn-remove-test" data-idx="' + idx + '">Remove</button>');
             container.appendChild(row);
         });
         container.querySelectorAll('input.notes-input').forEach(function(inp) {
@@ -441,12 +443,14 @@ document.addEventListener('DOMContentLoaded', function() {
             currentCount[item.id] = (currentCount[item.id] || 0) + 1;
             var row = document.createElement('div');
             row.className = 'selected-test-row';
+            if (item.cancelled) row.style.background = '#f8d7da';
             row.setAttribute('data-idx', idx);
             row.innerHTML = '<span class="test-name-badge">' + (item.name || '') + '</span>' +
                 '<span class="' + instanceBadgeClassEdit(currentCount[item.id]) + '">' + instanceLabelEdit(currentCount[item.id]) + '</span>' +
+                (item.cancelled ? '<span class="badge bg-danger">Cancelled</span>' : '') +
                 '<input type="text" class="notes-input" placeholder="Notes (optional)" data-idx="' + idx + '" value="' + (item.notes || '').replace(/"/g, '&quot;') + '">' +
-                '<button type="button" class="btn-add-again" data-idx="' + idx + '">Add Again</button>' +
-                '<button type="button" class="btn-remove-test" data-idx="' + idx + '">Remove</button>';
+                (item.cancelled ? '' : '<button type="button" class="btn-add-again" data-idx="' + idx + '">Add Again</button>' +
+                '<button type="button" class="btn-remove-test" data-idx="' + idx + '">Remove</button>');
             container.appendChild(row);
         });
         container.querySelectorAll('input.notes-input').forEach(function(inp) {

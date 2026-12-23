@@ -37,6 +37,15 @@ class PathologyReport extends Model
         'report_name',
         'path_doc_path',
         'pathology_result',
+        'is_cancelled',
+        'cancelled_at',
+        'cancelled_by',
+        'cancel_reason',
+    ];
+
+    protected $casts = [
+        'is_cancelled' => 'boolean',
+        'cancelled_at' => 'datetime',
     ];
 
     /**
