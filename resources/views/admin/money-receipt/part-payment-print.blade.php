@@ -228,6 +228,26 @@
         </tbody>
     </table>
 
+    @php $allocationLines = $receiptLines ?? collect(); @endphp
+    @if($allocationLines->count() > 1)
+    <table class="items" style="margin-top: 10px;">
+        <thead>
+            <tr>
+                <th>Bill allocation</th>
+                <th class="amount" style="width: 22%;">Collected (Rs.)</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach($allocationLines as $allocationLine)
+                <tr>
+                    <td>{{ $allocationLine->note ?: ('Line #'.$allocationLine->id) }}</td>
+                    <td class="amount">{{ number_format((float) ($allocationLine->amount ?? 0), 2) }}</td>
+                </tr>
+            @endforeach
+        </tbody>
+    </table>
+    @endif
+
     <table class="totals">
         <tr>
             <td><strong>Total Amount</strong></td>

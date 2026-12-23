@@ -262,7 +262,16 @@ class MoneyReceiptController extends Controller
         $selectedKeys = array_values(array_filter((array) $request->input('selected_bill_keys', [])));
         $isRefund = strcasecmp((string) $request->receipt_type, 'Refund') === 0;
         $selectedBills = [];
+        $remarks = $request->remarks;
         if (! empty($selectedKeys)) {
+            $postedAmounts = (array) $request->input('selected_bill_amounts', []);
+            foreach ($selectedKeys as $selectedKey) {
+                if (! array_key_exists($selectedKey, $postedAmounts) || $postedAmounts[$selectedKey] === null || $postedAmounts[$selectedKey] === '') {
+                    return redirect()->back()
+                        ->withInput()
+                        ->withErrors(['selected_bill_keys' => 'Enter the collect amount for each selected bill.']);
+                }
+            }
             try {
                 $selectedBills = app(MoneyReceiptBillService::class)->resolveSelectedKeys(
                     $selectedKeys,
@@ -270,7 +279,7 @@ class MoneyReceiptController extends Controller
                     $ipd?->id,
                     $opd?->id,
                     $isRefund,
-                    (array) $request->input('selected_bill_amounts', [])
+                    $postedAmounts
                 );
             } catch (\InvalidArgumentException $e) {
                 return redirect()->back()
@@ -281,6 +290,30 @@ class MoneyReceiptController extends Controller
                 return redirect()->back()
                     ->withInput()
                     ->withErrors(['selected_bill_keys' => 'Selected bills are invalid or have no payable/refundable balance.']);
+            }
+
+            $allocatedTotal = round(array_sum(array_column($selectedBills, 'amount')), 2);
+            if (abs(round((float) $request->amount, 2) - $allocatedTotal) > 0.009) {
+                return redirect()->back()
+                    ->withInput()
+                    ->withErrors(['amount' => 'Receipt amount must equal the total allocated across the selected bills ('.number_format($allocatedTotal, 2).').']);
+            }
+            $headerDiscountCheck = (float) ($request->discount ?? 0);
+            $headerTdsCheck = (float) ($request->tds ?? 0);
+            if (($headerDiscountCheck + $headerTdsCheck) - $allocatedTotal > 0.009) {
+                return redirect()->back()
+                    ->withInput()
+                    ->withErrors(['discount' => 'Discount and TDS cannot exceed the allocated receipt amount.']);
+            }
+            if (! $isRefund && ($remarks === null || trim((string) $remarks) === '')) {
+                $isPartialAllocation = false;
+                foreach ($selectedBills as $bill) {
+                    if (($bill['amount'] + 0.009) < (float) ($bill['limit'] ?? $bill['amount'])) {
+                        $isPartialAllocation = true;
+                        break;
+                    }
+                }
+                $remarks = $isPartialAllocation ? 'Partial Payment' : 'Full Payment';
             }
         }
 
@@ -294,7 +327,7 @@ class MoneyReceiptController extends Controller
             'final_bill_no' => $finalBillNo,
             'paid_by' => $request->paid_by ?? null,
             'narration' => $request->narration ?? null,
-            'remarks' => $request->remarks ?? null,
+            'remarks' => $remarks ?? null,
             'bank_name' => $request->bank_name ?? null,
             'payment_date' => $request->payment_date ?? now(),
             'payment_mode' => $request->payment_mode,

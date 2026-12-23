@@ -175,8 +175,11 @@
 
                     @if($editLines->count() > 0)
                     <div class="card mb-3">
-                        <div class="card-header bg-light">
+                        <div class="card-header bg-light d-flex justify-content-between align-items-center">
                             <h6 class="mb-0"><i class="fas fa-list-check me-2"></i>Linked Bills ({{ $editLines->count() }})</h6>
+                            @if($editLines->count() > 1)
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="editCollectFullBtn">Collect full remaining</button>
+                            @endif
                         </div>
                         <div class="card-body p-0">
                             <div class="table-responsive">
@@ -230,7 +233,7 @@
                                 </table>
                             </div>
                             <div class="px-3 py-2 small text-muted border-top">
-                                Pathology and radiology amounts can be edited up to the remaining bill limit. IPD charge lines stay at the amount already receipted. Bill links cannot be changed here.
+                                Pathology and radiology amounts can be edited up to the remaining bill limit, including a multi-bill part payment. IPD charge lines stay at the amount already receipted. Bill links cannot be changed here.
                             </div>
                             <div class="p-3">
                                 <strong>Cancel a test</strong>
@@ -494,6 +497,18 @@ document.addEventListener('DOMContentLoaded', function() {
         input.addEventListener('input', syncAmountFromLines);
         input.addEventListener('change', syncAmountFromLines);
     });
+
+    const editCollectFullBtn = document.getElementById('editCollectFullBtn');
+    if (editCollectFullBtn) {
+        editCollectFullBtn.addEventListener('click', function() {
+            document.querySelectorAll('.line-amount-input').forEach((input) => {
+                if (input.readOnly) return;
+                const max = parseFloat(input.getAttribute('max')) || 0;
+                if (max > 0) input.value = max.toFixed(2);
+            });
+            syncAmountFromLines();
+        });
+    }
 
     function updateFinalAmountDisplay() {
         if (!finalAmountDisplay) return;

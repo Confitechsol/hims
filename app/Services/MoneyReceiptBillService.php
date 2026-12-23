@@ -57,7 +57,7 @@ class MoneyReceiptBillService
      *
      * @param  list<string>  $keys  e.g. ["pathology:12","radiology:3","ipd_charge:9"]
      * @param  array<string, mixed>  $amounts  keyed by bill key
-     * @return list<array{type:string,id:int,amount:float,label:string,receipt_type_hint:string,case_reference_id:mixed}>
+     * @return list<array{type:string,id:int,amount:float,limit:float,label:string,receipt_type_hint:string,case_reference_id:mixed}>
      */
     public function resolveSelectedKeys(
         array $keys,
@@ -122,6 +122,7 @@ class MoneyReceiptBillService
                 'type' => $row['type'],
                 'id' => (int) $row['id'],
                 'amount' => $requested,
+                'limit' => round($limit, 2),
                 'label' => $row['bill_no'].' '.$row['description'],
                 'receipt_type_hint' => $row['receipt_type_hint'] ?? 'Current',
                 'case_reference_id' => $row['case_reference_id'] ?? null,

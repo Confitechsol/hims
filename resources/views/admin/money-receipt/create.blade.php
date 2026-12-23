@@ -157,9 +157,15 @@
                     <div class="card mb-3" id="selectableBillsCard" style="display: none;">
                         <div class="card-header bg-light d-flex justify-content-between align-items-center">
                             <h6 class="mb-0"><i class="fas fa-list-check me-2"></i>Select Bills (Pathology / Radiology / IPD)</h6>
-                            <div class="form-check mb-0">
-                                <input class="form-check-input" type="checkbox" id="select_all_bills">
-                                <label class="form-check-label" for="select_all_bills">Select all with balance</label>
+                            <div class="d-flex flex-wrap gap-3 align-items-center">
+                                <div class="form-check mb-0" id="collectFullAmountWrap">
+                                    <input class="form-check-input" type="checkbox" id="collect_full_amount">
+                                    <label class="form-check-label" for="collect_full_amount">Collect full amount</label>
+                                </div>
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" id="select_all_bills">
+                                    <label class="form-check-label" for="select_all_bills">Select all with balance</label>
+                                </div>
                             </div>
                         </div>
                         <div class="card-body p-0">
@@ -184,9 +190,12 @@
                                 </table>
                             </div>
                             <div id="billTestsPanel" class="p-3 border-top" style="display:none;"></div>
-                            <div class="px-3 py-2 border-top small text-muted d-flex justify-content-between">
-                                <span id="selectableBillsSummary">No bills selected</span>
-                                <span>Pathology / radiology pay amount can be partial. IPD charges stay at full balance.</span>
+                            <div class="px-3 py-2 border-top small text-muted d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                                <div>
+                                    <div id="selectableBillsSummary">No bills selected</div>
+                                    <div id="allocationStatus" class="mt-1">One bill: enter a part amount on Amount or Pay Amount. Two or more bills: allocate each bill in the popup, or tick Collect full amount to take every selected balance.</div>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="adjustBillAmountsBtn" style="display:none;">Adjust amounts</button>
                             </div>
                         </div>
                     </div>
@@ -200,8 +209,9 @@
                             <div class="row g-3">
                                 <div class="col-md-3">
                                     <label class="form-label">Amount (₹) <span class="text-danger">*</span></label>
-                                    <input type="number" step="0.01" min="0.01" name="amount" class="form-control" 
+                                    <input type="number" step="0.01" min="0.01" name="amount" id="receipt_amount" class="form-control" 
                                         value="{{ old('amount') }}" placeholder="0.00" required>
+                                    <small id="amountHelp" class="text-muted">For one pathology or radiology bill, enter the part-payment amount here.</small>
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Discount (₹)</label>
@@ -221,7 +231,7 @@
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label">Remarks</label>
-                                    <select name="remarks" class="form-select">
+                                    <select name="remarks" id="receipt_remarks" class="form-select">
                                         <option value="">-- Select --</option>
                                         <option value="Advance Payment">Advance Payment</option>
                                         <option value="Partial Payment">Partial Payment</option>
@@ -311,7 +321,7 @@
                             <i class="ti ti-arrow-left me-1"></i>Back to List
                         </a>
                         <div>
-                            <button type="button" class="btn btn-warning" onclick="document.getElementById('moneyReceiptForm').reset();">
+                            <button type="button" class="btn btn-warning" id="moneyReceiptResetBtn">
                                 <i class="ti ti-refresh me-1"></i>Reset
                             </button>
                             <button type="submit" class="btn btn-primary">
@@ -320,6 +330,50 @@
                         </div>
                     </div>
                 </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="billAllocationModal" tabindex="-1" aria-labelledby="billAllocationModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="billAllocationModalLabel">Allocate payment across selected bills</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Enter the amount to collect on each selected bill. The receipt total is the sum of these amounts. Each amount must be greater than zero and cannot exceed that bill’s balance. IPD charge bills are collected in full.</p>
+                <div id="billAllocationError" class="alert alert-danger py-2" style="display:none;"></div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Type</th>
+                                <th>Bill No.</th>
+                                <th>Description</th>
+                                <th class="text-end">Paid</th>
+                                <th class="text-end">Balance</th>
+                                <th class="text-end" style="width:150px;">Collect now</th>
+                                <th class="text-end">Balance after</th>
+                                <th style="width:70px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="billAllocationBody"></tbody>
+                    </table>
+                </div>
+                <div class="row g-2 mt-3 small">
+                    <div class="col-md-4 d-flex justify-content-between"><span>Selected balance</span><strong id="billAllocationBalanceTotal">₹ 0.00</strong></div>
+                    <div class="col-md-4 d-flex justify-content-between"><span>Collect now</span><strong id="billAllocationTotal">₹ 0.00</strong></div>
+                    <div class="col-md-4 d-flex justify-content-between"><span>Balance after this receipt</span><strong id="billAllocationRemainTotal">₹ 0.00</strong></div>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <button type="button" class="btn btn-outline-secondary" id="billAllocationFullBtn">Collect full amount</button>
+                <div>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="billAllocationApplyBtn">Apply amounts</button>
+                </div>
             </div>
         </div>
     </div>
@@ -397,6 +451,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Payment Mode change - show/hide cheque, UPI/Online/Transfer fields
     const paymentModeSelect = document.querySelector('select[name="payment_mode"]');
     const amountInput = document.querySelector('input[name="amount"]');
+    const amountHelp = document.getElementById('amountHelp');
     const discountInput = document.querySelector('input[name="discount"]');
     const tdsInput = document.querySelector('input[name="tds"]');
     const finalAmountDisplay = document.getElementById('final_amount_display');
@@ -446,6 +501,15 @@ document.addEventListener('DOMContentLoaded', function() {
             el.addEventListener('change', updateFinalAmountDisplay);
         }
     });
+    if (amountInput) {
+        amountInput.addEventListener('input', function() {
+            const payInput = selectedPartialPayInput();
+            if (!payInput || amountInput.readOnly) return;
+            payInput.value = amountInput.value;
+            updateSelectedBillsAmount(true);
+        });
+        amountInput.addEventListener('change', syncSingleBillPayAmountFromHeader);
+    }
     updateFinalAmountDisplay();
 
     // Receipt Type change - show/hide case/prescription number field
@@ -457,7 +521,19 @@ document.addEventListener('DOMContentLoaded', function() {
     const opdIdInput = document.getElementById('opd_id');
 
     if (moneyReceiptForm && receiptTypeSelect) {
-        moneyReceiptForm.addEventListener('submit', function() {
+        moneyReceiptForm.addEventListener('submit', function(e) {
+            if (typeof syncSingleBillPayAmountFromHeader === 'function') {
+                syncSingleBillPayAmountFromHeader();
+            }
+            if (typeof allocationRequiredBeforeSave === 'function' && allocationRequiredBeforeSave()) {
+                e.preventDefault();
+                openBillAllocationModal(false);
+                return;
+            }
+            if (typeof selectedBillAmountsAreValid === 'function' && !selectedBillAmountsAreValid()) {
+                e.preventDefault();
+                return;
+            }
             const registrationReceiptTypes = ['REG.FEES', 'REG.FEES+OPD Doctor Consultation'];
             if (registrationReceiptTypes.includes(receiptTypeSelect.value)) {
                 moneyReceiptForm.target = '_blank';
@@ -756,11 +832,73 @@ document.addEventListener('DOMContentLoaded', function() {
     const selectableBillsTableWrap = document.getElementById('selectableBillsTableWrap');
     const selectableBillsSummary = document.getElementById('selectableBillsSummary');
     const selectAllBills = document.getElementById('select_all_bills');
+    const collectFullAmount = document.getElementById('collect_full_amount');
+    const adjustBillAmountsBtn = document.getElementById('adjustBillAmountsBtn');
+    const allocationStatus = document.getElementById('allocationStatus');
+    const collectFullAmountWrap = document.getElementById('collectFullAmountWrap');
+    const receiptRemarks = document.getElementById('receipt_remarks');
     let selectableBillsCache = [];
     let amountLockedFromBills = false;
+    let allocationConfirmed = true;
+    let allocationCancelKeys = null;
+    let billAllocationModal = null;
+    let allocationApplied = false;
+    let remarksTouched = false;
 
     function moneyFmt(n) {
         return '₹ ' + (parseFloat(n) || 0).toFixed(2);
+    }
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function syncCollectFullVisibility() {
+        if (collectFullAmountWrap) {
+            collectFullAmountWrap.style.display = isRefundReceipt() ? 'none' : '';
+        }
+        if (isRefundReceipt() && collectFullAmount) {
+            collectFullAmount.checked = false;
+        }
+    }
+
+    function selectedBillsArePartial() {
+        if (!selectableBillsBody) return false;
+        const checked = selectableBillsBody.querySelectorAll('input.bill-select-cb:checked');
+        for (let i = 0; i < checked.length; i++) {
+            const input = checked[i].closest('tr') ? checked[i].closest('tr').querySelector('input.bill-pay-amount') : null;
+            const max = input ? (parseFloat(input.getAttribute('max')) || 0) : (parseFloat(checked[i].getAttribute('data-amount')) || 0);
+            const value = input ? (parseFloat(input.value) || 0) : max;
+            if (value + 0.009 < max) return true;
+        }
+        return false;
+    }
+
+    function syncRemarksFromSelection() {
+        if (!receiptRemarks || remarksTouched || isRefundReceipt()) return;
+        const checked = selectableBillsBody ? selectableBillsBody.querySelectorAll('input.bill-select-cb:checked') : [];
+        if (!checked.length) return;
+        receiptRemarks.value = selectedBillsArePartial() ? 'Partial Payment' : 'Full Payment';
+    }
+
+    function selectedBillAmountsAreValid() {
+        if (!selectableBillsBody) return true;
+        const checked = selectableBillsBody.querySelectorAll('input.bill-select-cb:checked');
+        for (let i = 0; i < checked.length; i++) {
+            const input = checked[i].closest('tr') ? checked[i].closest('tr').querySelector('input.bill-pay-amount') : null;
+            const max = input ? (parseFloat(input.getAttribute('max')) || 0) : 0;
+            const value = input ? (parseFloat(input.value) || 0) : 0;
+            if (!input || value <= 0 || value - max > 0.009) {
+                alert('Each selected bill needs a collect amount greater than zero and within its balance.');
+                return false;
+            }
+        }
+        return true;
     }
 
     function billTypeLabel(type) {
@@ -793,7 +931,7 @@ document.addEventListener('DOMContentLoaded', function() {
         return parseFloat(bill.balance) || 0;
     }
 
-    function updateSelectedBillsAmount() {
+    function updateSelectedBillsAmount(keepTypedAmount) {
         if (!selectableBillsBody || !amountInput) return;
         const checked = selectableBillsBody.querySelectorAll('input.bill-select-cb:checked');
         let total = 0;
@@ -808,9 +946,37 @@ document.addEventListener('DOMContentLoaded', function() {
                 : 'No bills selected';
         }
         if (checked.length > 0) {
-            amountInput.value = total.toFixed(2);
-            amountInput.readOnly = true;
+            if (!keepTypedAmount) {
+                amountInput.value = total.toFixed(2);
+            }
+            const singlePartial = selectedPartialPayInput();
+            amountInput.readOnly = !singlePartial;
             amountLockedFromBills = true;
+            if (amountHelp) {
+                amountHelp.textContent = singlePartial
+                    ? 'Enter the part-payment amount here, up to the selected bill balance.'
+                    : 'Amount is the total allocated across the selected bills.';
+            }
+            if (adjustBillAmountsBtn) {
+                adjustBillAmountsBtn.style.display = (!isRefundReceipt() && checked.length > 1) ? 'inline-block' : 'none';
+            }
+            if (allocationStatus) {
+                if (isRefundReceipt()) {
+                    allocationStatus.textContent = 'Refund amounts follow the selected bills.';
+                } else if (checked.length > 1 && collectFullAmount && collectFullAmount.checked) {
+                    allocationStatus.textContent = 'Full balance will be collected on every selected bill.';
+                } else if (checked.length > 1 && allocationConfirmed) {
+                    allocationStatus.textContent = 'Part-payment allocation applied. Use Adjust amounts to change it.';
+                } else if (checked.length > 1) {
+                    allocationStatus.textContent = 'Allocate the collect amount for each selected bill before saving.';
+                } else if (checked.length === 1) {
+                    allocationStatus.textContent = 'One bill selected. Enter a part amount if the patient is not paying the full balance.';
+                } else {
+                    allocationStatus.textContent = 'One bill: enter a part amount on Amount or Pay Amount. Two or more bills: allocate each bill in the popup, or tick Collect full amount to take every selected balance.';
+                }
+            }
+            syncRemarksFromSelection();
+            refreshPayAmountEditState();
             if (typeof updateFinalAmountDisplay === 'function') {
                 updateFinalAmountDisplay();
             } else {
@@ -823,7 +989,33 @@ document.addEventListener('DOMContentLoaded', function() {
         } else if (amountLockedFromBills) {
             amountLockedFromBills = false;
             amountInput.readOnly = false;
+            if (amountHelp) {
+                amountHelp.textContent = 'For one pathology or radiology bill, enter the part-payment amount here.';
+            }
         }
+        if (checked.length === 0 && adjustBillAmountsBtn) {
+            adjustBillAmountsBtn.style.display = 'none';
+        }
+    }
+
+    function selectedPartialPayInput() {
+        if (!selectableBillsBody) return null;
+        const checked = selectableBillsBody.querySelectorAll('input.bill-select-cb:checked');
+        if (checked.length !== 1) return null;
+        const key = checked[0].value || '';
+        if (key.indexOf('pathology:') !== 0 && key.indexOf('radiology:') !== 0) return null;
+        return checked[0].closest('tr') ? checked[0].closest('tr').querySelector('input.bill-pay-amount') : null;
+    }
+
+    function syncSingleBillPayAmountFromHeader() {
+        const payInput = selectedPartialPayInput();
+        if (!payInput || !amountInput || amountInput.readOnly) return;
+        const max = parseFloat(payInput.getAttribute('max')) || 0;
+        let value = parseFloat(amountInput.value) || 0;
+        if (value > max) value = max;
+        if (value < 0) value = 0;
+        payInput.value = value ? value.toFixed(2) : '';
+        updateSelectedBillsAmount();
     }
 
     function renderSelectableBills(bills) {
@@ -832,6 +1024,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         selectableBillsCard.style.display = 'block';
         if (selectAllBills) selectAllBills.checked = false;
+        if (collectFullAmount) collectFullAmount.checked = false;
+        syncCollectFullVisibility();
 
         if (!selectableBillsCache.length) {
             if (selectableBillsEmpty) {
@@ -856,35 +1050,42 @@ document.addEventListener('DOMContentLoaded', function() {
                 : '';
             const partial = bill.type === 'pathology' || bill.type === 'radiology';
             const readonly = partial ? '' : 'readonly';
-            return '<tr title="' + tip + '">' +
+            return '<tr title="' + escapeHtml(tip) + '">' +
                 '<td><input type="checkbox" class="form-check-input bill-select-cb" name="selected_bill_keys[]" value="' +
-                    bill.key + '" data-amount="' + amt.toFixed(2) + '" ' + disabled + '></td>' +
+                    escapeHtml(bill.key) + '" data-amount="' + amt.toFixed(2) + '" ' + disabled + '></td>' +
                 '<td><span class="badge ' + billTypeBadgeClass(bill.type) + '">' + billTypeLabel(bill.type) + '</span></td>' +
-                '<td>' + (bill.bill_no || '') + '</td>' +
-                '<td>' + (bill.date || '') + '</td>' +
-                '<td>' + (bill.prescription_no || '—') + '</td>' +
-                '<td style="max-width:260px;white-space:normal;">' + (bill.description || '') + '</td>' +
+                '<td>' + escapeHtml(bill.bill_no || '') + '</td>' +
+                '<td>' + escapeHtml(bill.date || '') + '</td>' +
+                '<td>' + escapeHtml(bill.prescription_no || '—') + '</td>' +
+                '<td style="max-width:260px;white-space:normal;">' + escapeHtml(bill.description || '') + '</td>' +
                 '<td class="text-end">' + moneyFmt(bill.net_amount) + '</td>' +
                 '<td class="text-end">' + moneyFmt(bill.paid_amount) + '</td>' +
                 '<td class="text-end fw-semibold">' + moneyFmt(bill.balance) + '</td>' +
-                '<td class="text-end"><input type="number" step="0.01" min="0.01" max="' + amt.toFixed(2) + '" class="form-control form-control-sm text-end bill-pay-amount" name="selected_bill_amounts[' + bill.key + ']" value="' + amt.toFixed(2) + '" ' + readonly + ' disabled></td>' +
+                '<td class="text-end"><input type="number" step="0.01" min="0.01" max="' + amt.toFixed(2) + '" class="form-control form-control-sm text-end bill-pay-amount" name="selected_bill_amounts[' + escapeHtml(bill.key) + ']" value="' + amt.toFixed(2) + '" ' + readonly + ' disabled></td>' +
                 '</tr>';
         }).join('');
 
         selectableBillsBody.querySelectorAll('input.bill-select-cb').forEach(function(cb) {
             cb.addEventListener('change', function() {
+                const previousKeys = checkedBillKeys().filter(function(key) { return key !== cb.value; });
+                if (!cb.checked) previousKeys.push(cb.value);
                 syncBillPayInput(cb);
+                handleMultiBillSelection(previousKeys);
                 updateSelectedBillsAmount();
                 loadBillTests(cb);
             });
         });
         selectableBillsBody.querySelectorAll('input.bill-pay-amount').forEach(function(input) {
-            input.addEventListener('input', updateSelectedBillsAmount);
+            input.addEventListener('input', function() {
+                updateSelectedBillsAmount();
+            });
             input.addEventListener('change', function() {
                 clampBillPayInput(input);
                 updateSelectedBillsAmount();
             });
         });
+        allocationConfirmed = true;
+        refreshPayAmountEditState();
         updateSelectedBillsAmount();
     }
 
@@ -903,6 +1104,204 @@ document.addEventListener('DOMContentLoaded', function() {
         if (value > max) value = max;
         if (value < 0) value = 0;
         input.value = value.toFixed(2);
+    }
+
+    function checkedBillKeys() {
+        if (!selectableBillsBody) return [];
+        return Array.from(selectableBillsBody.querySelectorAll('input.bill-select-cb:checked')).map(function(cb) {
+            return cb.value;
+        });
+    }
+
+    function billRowByKey(key) {
+        if (!selectableBillsBody) return null;
+        const cb = selectableBillsBody.querySelector('input.bill-select-cb[value="' + key + '"]');
+        return cb ? cb.closest('tr') : null;
+    }
+
+    function allocationRequiredBeforeSave() {
+        return !isRefundReceipt()
+            && checkedBillKeys().length > 1
+            && !(collectFullAmount && collectFullAmount.checked)
+            && !allocationConfirmed;
+    }
+
+    function refreshPayAmountEditState() {
+        if (!selectableBillsBody) return;
+        const lockMulti = !isRefundReceipt() && checkedBillKeys().length > 1;
+        selectableBillsBody.querySelectorAll('input.bill-select-cb').forEach(function(cb) {
+            const input = cb.closest('tr') ? cb.closest('tr').querySelector('input.bill-pay-amount') : null;
+            if (!input) return;
+            const fullOnly = cb.value.indexOf('ipd_charge:') === 0;
+            input.readOnly = fullOnly || lockMulti;
+        });
+    }
+
+    function applyFullAmountToSelected() {
+        if (!selectableBillsBody) return;
+        selectableBillsBody.querySelectorAll('input.bill-select-cb:checked').forEach(function(cb) {
+            const input = cb.closest('tr') ? cb.closest('tr').querySelector('input.bill-pay-amount') : null;
+            if (!input) return;
+            input.value = (parseFloat(cb.getAttribute('data-amount')) || 0).toFixed(2);
+        });
+        refreshPayAmountEditState();
+    }
+
+    function restoreBillSelection(keys) {
+        const keep = {};
+        (keys || []).forEach(function(key) { keep[key] = true; });
+        selectableBillsBody.querySelectorAll('input.bill-select-cb').forEach(function(cb) {
+            cb.checked = !!keep[cb.value] && !cb.disabled;
+            syncBillPayInput(cb);
+        });
+        if (selectAllBills) selectAllBills.checked = false;
+        allocationConfirmed = checkedBillKeys().length <= 1 || !!(collectFullAmount && collectFullAmount.checked);
+        refreshPayAmountEditState();
+        updateSelectedBillsAmount();
+    }
+
+    function handleMultiBillSelection(previousKeys) {
+        if (isRefundReceipt()) {
+            allocationConfirmed = true;
+            refreshPayAmountEditState();
+            return;
+        }
+        const count = checkedBillKeys().length;
+        if (count <= 1) {
+            allocationConfirmed = true;
+            refreshPayAmountEditState();
+            return;
+        }
+        if (collectFullAmount && collectFullAmount.checked) {
+            applyFullAmountToSelected();
+            allocationConfirmed = true;
+            return;
+        }
+        allocationConfirmed = false;
+        allocationCancelKeys = previousKeys || [];
+        openBillAllocationModal(false);
+    }
+
+    function getBillAllocationModal() {
+        const el = document.getElementById('billAllocationModal');
+        if (!el || !window.bootstrap || !window.bootstrap.Modal) return null;
+        if (!billAllocationModal) billAllocationModal = new window.bootstrap.Modal(el);
+        return billAllocationModal;
+    }
+
+    function hideBillAllocationModal() {
+        const modal = getBillAllocationModal();
+        if (modal) modal.hide();
+    }
+
+    function openBillAllocationModal(keepCurrentOnCancel) {
+        if (isRefundReceipt() || checkedBillKeys().length < 2) return;
+        if (keepCurrentOnCancel) allocationCancelKeys = null;
+        const body = document.getElementById('billAllocationBody');
+        const errorBox = document.getElementById('billAllocationError');
+        if (errorBox) {
+            errorBox.style.display = 'none';
+            errorBox.textContent = '';
+        }
+        if (!body) return;
+        body.innerHTML = checkedBillKeys().map(function(key) {
+            const bill = selectableBillsCache.find(function(row) { return row.key === key; }) || {};
+            const row = billRowByKey(key);
+            const payInput = row ? row.querySelector('input.bill-pay-amount') : null;
+            const balance = payInput ? (parseFloat(payInput.getAttribute('max')) || 0) : (parseFloat(bill.balance) || 0);
+            const current = payInput ? (parseFloat(payInput.value) || balance) : balance;
+            const paid = parseFloat(bill.paid_amount) || 0;
+            const fullOnly = key.indexOf('ipd_charge:') === 0;
+            const remain = Math.max(0, balance - current);
+            return '<tr data-key="' + escapeHtml(key) + '" data-balance="' + balance.toFixed(2) + '">' +
+                '<td>' + escapeHtml(billTypeLabel(bill.type || key.split(':')[0])) + '</td>' +
+                '<td>' + escapeHtml(bill.bill_no || key) + '</td>' +
+                '<td>' + escapeHtml(bill.description || '—') + '</td>' +
+                '<td class="text-end">' + moneyFmt(paid) + '</td>' +
+                '<td class="text-end">' + moneyFmt(balance) + '</td>' +
+                '<td class="text-end"><input type="number" step="0.01" min="0.01" max="' + balance.toFixed(2) + '" class="form-control form-control-sm text-end bill-allocation-amount" value="' + current.toFixed(2) + '" ' + (fullOnly ? 'readonly' : '') + '></td>' +
+                '<td class="text-end bill-allocation-remain">' + moneyFmt(remain) + '</td>' +
+                '<td class="text-end">' + (fullOnly ? '' : '<button type="button" class="btn btn-sm btn-outline-secondary bill-allocation-full">Full</button>') + '</td>' +
+                '</tr>';
+        }).join('');
+        body.querySelectorAll('.bill-allocation-amount').forEach(function(input) {
+            input.addEventListener('input', updateBillAllocationTotal);
+            input.addEventListener('change', updateBillAllocationTotal);
+        });
+        body.querySelectorAll('.bill-allocation-full').forEach(function(btn) {
+            btn.addEventListener('click', function() {
+                const row = btn.closest('tr');
+                const input = row ? row.querySelector('.bill-allocation-amount') : null;
+                if (!input) return;
+                input.value = (parseFloat(input.getAttribute('max')) || 0).toFixed(2);
+                updateBillAllocationTotal();
+            });
+        });
+        updateBillAllocationTotal();
+        const modal = getBillAllocationModal();
+        if (!modal) {
+            alert('Unable to open the bill allocation popup. Refresh the page and try again.');
+            return;
+        }
+        modal.show();
+        const firstEditable = body.querySelector('.bill-allocation-amount:not([readonly])');
+        if (firstEditable) firstEditable.focus();
+    }
+
+    function updateBillAllocationTotal() {
+        let total = 0;
+        let balanceTotal = 0;
+        document.querySelectorAll('#billAllocationBody tr').forEach(function(row) {
+            const input = row.querySelector('.bill-allocation-amount');
+            const balance = parseFloat(row.getAttribute('data-balance')) || 0;
+            let value = input ? (parseFloat(input.value) || 0) : 0;
+            if (value > balance) value = balance;
+            const remain = Math.max(0, balance - value);
+            const remainEl = row.querySelector('.bill-allocation-remain');
+            if (remainEl) remainEl.textContent = moneyFmt(remain);
+            total += value;
+            balanceTotal += balance;
+        });
+        const totalEl = document.getElementById('billAllocationTotal');
+        const balanceEl = document.getElementById('billAllocationBalanceTotal');
+        const remainTotalEl = document.getElementById('billAllocationRemainTotal');
+        if (totalEl) totalEl.textContent = moneyFmt(total);
+        if (balanceEl) balanceEl.textContent = moneyFmt(balanceTotal);
+        if (remainTotalEl) remainTotalEl.textContent = moneyFmt(Math.max(0, balanceTotal - total));
+    }
+
+    function applyBillAllocationFromModal() {
+        const errorBox = document.getElementById('billAllocationError');
+        const rows = document.querySelectorAll('#billAllocationBody tr');
+        for (let i = 0; i < rows.length; i++) {
+            const key = rows[i].getAttribute('data-key');
+            const input = rows[i].querySelector('.bill-allocation-amount');
+            const max = parseFloat(input.getAttribute('max')) || 0;
+            const value = parseFloat(input.value) || 0;
+            if (value <= 0) {
+                if (errorBox) {
+                    errorBox.style.display = 'block';
+                    errorBox.textContent = 'Each selected bill needs a collect amount greater than zero.';
+                }
+                return;
+            }
+            if (value - max > 0.009) {
+                if (errorBox) {
+                    errorBox.style.display = 'block';
+                    errorBox.textContent = 'Collect amount cannot exceed the bill balance.';
+                }
+                return;
+            }
+            const row = billRowByKey(key);
+            const payInput = row ? row.querySelector('input.bill-pay-amount') : null;
+            if (payInput) payInput.value = value.toFixed(2);
+        }
+        allocationConfirmed = true;
+        allocationApplied = true;
+        if (collectFullAmount) collectFullAmount.checked = false;
+        refreshPayAmountEditState();
+        hideBillAllocationModal();
+        updateSelectedBillsAmount();
     }
 
     function loadBillTests(cb) {
@@ -993,22 +1392,97 @@ document.addEventListener('DOMContentLoaded', function() {
 
     if (selectAllBills) {
         selectAllBills.addEventListener('change', function() {
+            const previousKeys = checkedBillKeys();
             const on = selectAllBills.checked;
             selectableBillsBody.querySelectorAll('input.bill-select-cb:not(:disabled)').forEach(function(cb) {
                 cb.checked = on;
                 syncBillPayInput(cb);
             });
+            handleMultiBillSelection(previousKeys);
             updateSelectedBillsAmount();
+        });
+    }
+
+    if (collectFullAmount) {
+        collectFullAmount.addEventListener('change', function() {
+            if (isRefundReceipt()) return;
+            if (collectFullAmount.checked) {
+                applyFullAmountToSelected();
+                allocationConfirmed = true;
+                hideBillAllocationModal();
+            } else if (checkedBillKeys().length > 1) {
+                allocationConfirmed = false;
+                openBillAllocationModal(true);
+            }
+            updateSelectedBillsAmount();
+        });
+    }
+
+    if (adjustBillAmountsBtn) {
+        adjustBillAmountsBtn.addEventListener('click', function() {
+            openBillAllocationModal(true);
+        });
+    }
+
+    const billAllocationApplyBtn = document.getElementById('billAllocationApplyBtn');
+    const billAllocationFullBtn = document.getElementById('billAllocationFullBtn');
+    const billAllocationModalEl = document.getElementById('billAllocationModal');
+    if (billAllocationApplyBtn) {
+        billAllocationApplyBtn.addEventListener('click', applyBillAllocationFromModal);
+    }
+    if (billAllocationFullBtn) {
+        billAllocationFullBtn.addEventListener('click', function() {
+            applyFullAmountToSelected();
+            if (collectFullAmount) collectFullAmount.checked = true;
+            allocationConfirmed = true;
+            allocationApplied = true;
+            hideBillAllocationModal();
+            updateSelectedBillsAmount();
+        });
+    }
+    if (billAllocationModalEl) {
+        billAllocationModalEl.addEventListener('hidden.bs.modal', function() {
+            if (allocationApplied) {
+                allocationApplied = false;
+                allocationCancelKeys = null;
+                return;
+            }
+            if (allocationCancelKeys) {
+                restoreBillSelection(allocationCancelKeys);
+                allocationCancelKeys = null;
+            }
+        });
+    }
+
+    if (receiptRemarks) {
+        receiptRemarks.addEventListener('change', function() {
+            remarksTouched = true;
+        });
+    }
+
+    const moneyReceiptResetBtn = document.getElementById('moneyReceiptResetBtn');
+    if (moneyReceiptResetBtn && moneyReceiptForm) {
+        moneyReceiptResetBtn.addEventListener('click', function() {
+            moneyReceiptForm.reset();
+            remarksTouched = false;
+            allocationConfirmed = true;
+            allocationCancelKeys = null;
+            if (collectFullAmount) collectFullAmount.checked = false;
+            loadSelectableBills();
+            if (typeof updateFinalAmountDisplay === 'function') updateFinalAmountDisplay();
         });
     }
 
     if (receiptTypeSelect) {
         receiptTypeSelect.addEventListener('change', function() {
+            syncCollectFullVisibility();
             if (selectableBillsCache.length) {
                 renderSelectableBills(selectableBillsCache);
             }
         });
     }
+
+    syncCollectFullVisibility();
 
     // Close suggestions when clicking outside
     document.addEventListener('click', function(e) {
