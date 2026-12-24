@@ -29,6 +29,8 @@ class TestCancelService
                 throw new RuntimeException('Pathology test was not found.');
             }
             if ($this->isCancelled($report)) {
+                $this->syncPathologyCancelToPms($report);
+
                 return $this->billSummary('pathology', (int) $report->pathology_bill_id);
             }
             if ($this->pathologyReportGenerated($report)) {
@@ -76,6 +78,23 @@ class TestCancelService
 
             return $this->billSummary('radiology', (int) $report->radiology_bill_id);
         });
+    }
+
+    public function resyncCancelledPathologyBill(int $billId): void
+    {
+        $reports = PathologyReport::where('pathology_bill_id', $billId)
+            ->where('is_cancelled', 1)
+            ->get();
+        foreach ($reports as $report) {
+            try {
+                $this->syncPathologyCancelToPms($report);
+            } catch (\Throwable $e) {
+                \Log::warning('PMS cancel resync failed', [
+                    'pathology_report_id' => $report->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
     }
 
     public function billSummary(string $type, int $billId): array

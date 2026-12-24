@@ -26,6 +26,10 @@ class TestCancelController extends Controller
             return response()->json(['message' => 'Bill type and bill id are required.'], 422);
         }
 
+        if ($type === 'pathology') {
+            $service->resyncCancelledPathologyBill($billId);
+        }
+
         return response()->json(['data' => $service->billSummary($type, $billId)]);
     }
 
